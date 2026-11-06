@@ -3,8 +3,12 @@ import 'package:dartz/dartz.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
 import '../../../core/firestore/firestore_paths.dart';
+import '../../../domain/order/entities/order_stage.dart';
+import '../../../domain/order/order_fees.dart';
+import '../../../domain/order/order_stage_flow.dart';
 import '../models/add_to_cart_req.dart';
 import '../models/order_registration_req.dart';
+import '../models/order_status.dart';
 
 abstract class OrderFirebaseService {
 
@@ -95,23 +99,31 @@ class OrderFirebaseServiceImpl extends OrderFirebaseService {
     }
   }
 
+  /// Creates `Businesses/{bid}/Orders/{autoId}` with exactly the 14 keys
+  /// firestore.rules accept (MULTI_BUSINESS_SPEC.md §0.1) and clears the
+  /// ordered cart lines in the same batch, so the order and the cart change
+  /// together or not at all.
   @override
   Future<Either> orderRegistration(OrderRegistrationReq order) async {
      try {
       var uid = _uid;
-      await _db.collection(_paths.userOrders(uid)).add(
-        order.toMap()
-      );
-
+      var fees = await loadFees(order.totalPrice);
+      // The id is created first: the code is derived from it.
+      var ref = _db.collection(_paths.orders).doc();
+      var batch = _db.batch();
+      batch.set(ref, orderDocument(order, orderId: ref.id, uid: uid, businessId: _paths.businessId, fees: fees));
       for (var item in order.products) {
-        await _db.doc(_paths.cartItem(uid, item.id)).delete();
+        batch.delete(_db.doc(_paths.cartItem(uid, item.id)));
       }
+      await batch.commit();
 
       return const Right('Order registered successfully');
     } on FirebaseException catch (e) {
-      // The security rules refuse orders from restricted or deactivated accounts.
+      // The rules refuse orders from restricted or deactivated accounts,
+      // while the store is locked for everyone, and when cash on delivery is
+      // not switched on.
       if (e.code == 'permission-denied') {
-        return const Left("Your account can't place orders right now. Please contact support.");
+        return const Left("Your order can't be placed right now. Please contact support.");
       }
       return const Left(
         'Please try again'
@@ -124,10 +136,64 @@ class OrderFirebaseServiceImpl extends OrderFirebaseService {
     }
   }
 
+  /// The order document checkout writes: today's 5 keys plus `userId`,
+  /// `businessId`, `paymentMethod`, `shippingFee`, `codCharge`, `code`,
+  /// `status`, `orderStatus` and `createdAt` (server time).
+  static Map<String, dynamic> orderDocument(
+    OrderRegistrationReq order, {
+    required String orderId,
+    required String uid,
+    required String businessId,
+    required OrderFees fees,
+    Timestamp ? now,
+  }) {
+    return {
+      ...order.toMap(),
+      'userId': uid,
+      'businessId': businessId,
+      'paymentMethod': paymentMethodCod,
+      'shippingFee': fees.shippingFee,
+      'codCharge': fees.codCharge,
+      'code': OrderStageFlow.codeFromOrderId(orderId),
+      'status': OrderStage.placed.value,
+      'orderStatus': OrderStageFlow.initialTimeline(now ?? Timestamp.now())
+        .map((step) => step.fromEntity().toMap())
+        .toList(),
+      'createdAt': FieldValue.serverTimestamp(),
+    };
+  }
+
+  /// The only payment method in v1.
+  static const paymentMethodCod = 'cod';
+
+  /// Shipping from `Settings/store` (99 when it can't be read) and the COD
+  /// charge from `Integrations/cod` (0 when it can't be read).
+  Future<OrderFees> loadFees(double subtotal) async {
+    var results = await Future.wait([
+      _readOrNull(_paths.storeSettings),
+      _readOrNull(_paths.integration('cod')),
+    ]);
+    return OrderFees(
+      shippingFee: OrderFees.shippingFor(subtotal, results[0]),
+      codCharge: OrderFees.codChargeFrom(results[1]),
+    );
+  }
+
+  Future<Map<String, dynamic> ?> _readOrNull(String path) async {
+    try {
+      var doc = await _db.doc(path).get().timeout(const Duration(seconds: 10));
+      return doc.data();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// The signed-in customer's orders: `where('userId', '==', uid)`, the only
+  /// order query the rules allow a shopper.
   @override
   Future<Either> getOrders() async {
      try {
-      var returnedData = await _db.collection(_paths.userOrders(_uid)).get();
+      var returnedData = await _db.collection(_paths.orders).where('userId', isEqualTo: _uid).get();
       // The document id is used as a fallback order code.
       return Right(returnedData.docs.map((e) => {...e.data(), 'orderId': e.id}).toList());
     } catch (e) {

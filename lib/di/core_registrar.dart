@@ -19,3 +19,7 @@ void registerCoreDependencies() {
 /// not run (a feature registrar used on its own, e.g. in a test); the data
 /// sources then default to the same paths from the build defines.
 FirestorePaths ? registeredPaths() => sl.isRegistered<FirestorePaths>() ? sl<FirestorePaths>() : null;
+
+/// The registered [AppFlags], or the build defines when the core
+/// registration has not run.
+AppFlags registeredFlags() => sl.isRegistered<AppFlags>() ? sl<AppFlags>() : const AppFlags.fromEnvironment();

@@ -41,7 +41,7 @@ void main() {
   late FakeFirebaseFirestore firestore;
   late AdminBannerRepositoryImpl repository;
 
-  CollectionReference<Map<String, dynamic>> banners() => firestore.collection('Banners');
+  CollectionReference<Map<String, dynamic>> banners() => firestore.collection('Businesses/babli/Banners');
 
   setUp(() {
     firestore = FakeFirebaseFirestore();
@@ -133,7 +133,7 @@ void main() {
       );
       var url = valueOf(await cloudRepository.uploadBannerImage(bytes: TestImages.jpeg, fileName: 'sale.jpg'));
       expect(url, 'https://res.cloudinary.com/demo-cloud/image/upload/v1/b.jpg');
-      expect(latin1.decode(requests.single.bodyBytes), contains('babli/Banners/Images'));
+      expect(latin1.decode(requests.single.bodyBytes), contains('businesses/babli/Banners/Images'));
     });
   });
 

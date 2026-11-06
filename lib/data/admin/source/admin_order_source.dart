@@ -15,39 +15,40 @@ class AdminOrderSource {
 
   const AdminOrderSource(this._firebase);
 
-  /// Every customer order (collection group `Orders`, no index needed),
-  /// newest first, without customer details.
+  /// Every order of the business (`Businesses/{bid}/Orders`, listed
+  /// directly), newest first, without customer details.
   Future<List<AdminOrderEntity>> fetchAll() async {
-    var snapshot = await _firebase.allOrders.get();
+    var snapshot = await _firebase.orders.get();
     return parseDocuments(snapshot.docs);
   }
 
-  /// Orders of one customer, newest first.
+  /// Orders of one customer (`where('userId', '==', userId)`), newest first.
   Future<List<AdminOrderEntity>> fetchForUser(String userId) async {
     var snapshot = await _firebase.ordersOf(userId).get();
     return parseDocuments(snapshot.docs);
   }
 
-  /// One order, or null when it does not exist.
+  /// One order, or null when it does not exist. The owner is the order's
+  /// stored `userId`; [userId] is only used when that is missing.
   Future<AdminOrderEntity ?> fetchOne(String userId, String orderId) async {
-    var doc = await _firebase.ordersOf(userId).doc(orderId).get();
+    var doc = await _firebase.orders.doc(orderId).get();
     var data = doc.data();
     if (!doc.exists || data == null) return null;
-    return AdminOrderModel.fromMap(userId: userId, orderId: orderId, data: data);
+    return AdminOrderModel.fromMap(userId: AdminOrderModel.ownerOf(data, fallback: userId), orderId: orderId, data: data);
   }
 
   /// The onOrderCreated Cloud Function's price check of
-  /// `Users/{userId}/Orders/{orderId}` (admin-readable only), or null when
-  /// there is none. Only for single-order reads: one read, two when another
-  /// order with the same id was checked first. Never throws: the check is
-  /// extra information, so a missing or malformed document, missing
-  /// permissions (rules not deployed) or a network failure leave it out
-  /// instead of failing the order read.
+  /// `Businesses/{bid}/Orders/{orderId}` (admin-readable only; only written
+  /// when Cloud Functions are deployed), or null when there is none. Only
+  /// for single-order reads: one read, two when the fallback id is tried.
+  /// Never throws: the check is extra information, so a missing or
+  /// malformed document, missing permissions or a network failure leave it
+  /// out instead of failing the order read.
   Future<OrderPriceAudit ?> fetchPriceAudit(String userId, String orderId) async {
     if (!AdminIds.isValid(userId) || !AdminIds.isValid(orderId)) return null;
     try {
       var audits = _firebase.orderAudits;
-      var orderPath = _firebase.paths.orderPathOf(userId, orderId);
+      var orderPath = _firebase.paths.order(orderId);
       var candidates = [orderId, AdminPriceAuditModel.fallbackId(userId: userId, orderId: orderId)];
       for (var id in candidates) {
         var doc = await audits.doc(id).get();
@@ -60,7 +61,7 @@ class AdminOrderSource {
       }
       return null;
     } catch (error) {
-      debugPrint('Admin: could not read the price check of ${_firebase.paths.orderPathOf(userId, orderId)}: $error');
+      debugPrint('Admin: could not read the price check of ${_firebase.paths.order(orderId)}: $error');
       return null;
     }
   }
@@ -80,17 +81,16 @@ class AdminOrderSource {
     return customersFrom(docs);
   }
 
-  /// Orders of `Users/{uid}/Orders/{id}` documents, newest first. Documents
-  /// elsewhere are ignored; unreadable ones are skipped and logged so one
-  /// corrupt order cannot hide all the others.
+  /// Orders of `Businesses/{bid}/Orders/{id}` documents, newest first; the
+  /// owner is each order's `userId`. Unreadable documents are skipped and
+  /// logged so one corrupt order cannot hide all the others.
   static List<AdminOrderEntity> parseDocuments(Iterable<DocumentSnapshot<Map<String, dynamic>>> docs) {
     var orders = <AdminOrderEntity>[];
     for (var doc in docs) {
-      var path = AdminOrderPath.parse(doc.reference.path);
       var data = doc.data();
-      if (path == null || data == null) continue;
+      if (data == null) continue;
       try {
-        orders.add(AdminOrderModel.fromMap(userId: path.userId, orderId: path.orderId, data: data));
+        orders.add(AdminOrderModel.fromMap(userId: AdminOrderModel.ownerOf(data), orderId: doc.id, data: data));
       } catch (error) {
         debugPrint('Admin: skipped order ${doc.reference.path} that cannot be read: $error');
       }

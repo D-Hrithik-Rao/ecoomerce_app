@@ -1,3 +1,4 @@
+import 'package:babli_fashion/core/configs/app_flags.dart';
 import 'package:babli_fashion/data/admin/helpers/admin_errors.dart';
 import 'package:babli_fashion/data/admin/repository/admin_user_repository_impl.dart';
 import 'package:babli_fashion/data/admin/source/admin_functions_gateway.dart';
@@ -14,7 +15,7 @@ void main() {
   late FakeAdminFunctionsGateway functions;
   late AdminUserRepositoryImpl repository;
 
-  CollectionReference<Map<String, dynamic>> users() => firestore.collection('Users');
+  CollectionReference<Map<String, dynamic>> users() => firestore.collection('Businesses/babli/Users');
 
   Future<Map<String, dynamic>> userData(String uid) async {
     return (await users().doc(uid).get()).data()!;
@@ -35,7 +36,13 @@ void main() {
   setUp(() {
     firestore = FakeFirebaseFirestore();
     functions = FakeAdminFunctionsGateway();
-    repository = AdminUserRepositoryImpl(firestore: firestore, auth: signedInAdmin(), functions: functions);
+    // Blaze mode: Cloud Functions enabled (the Spark default is tested below).
+    repository = AdminUserRepositoryImpl(
+      firestore: firestore,
+      auth: signedInAdmin(),
+      functions: functions,
+      flags: const AppFlags(functionsEnabled: true),
+    );
   });
 
   group('getUsers', () {
@@ -263,7 +270,7 @@ void main() {
 
       expect(
         errorOf(await repository.setAccountStatus('boss', AccountStatus.disabled)),
-        contains('Remove their admin role first'),
+        contains('remove their admin access first'),
       );
       expect((await userData('boss')).containsKey('accountStatus'), isFalse);
       expect(
@@ -310,33 +317,6 @@ void main() {
     });
   });
 
-  group('setAdminRole', () {
-    test('calls setAdminRole and returns the new role', () async {
-      functions.results[AdminFunctionNames.setAdminRole] = {'uid': 'u1', 'admin': true};
-
-      expect(valueOf(await repository.setAdminRole('u1', true)), isTrue);
-      expect(functions.calls.single.name, 'setAdminRole');
-      expect(functions.calls.single.data, {'uid': 'u1', 'admin': true});
-
-      functions.results[AdminFunctionNames.setAdminRole] = {};
-      expect(valueOf(await repository.setAdminRole('u1', false)), isFalse);
-    });
-
-    test('maps errors and has no client-side fallback', () async {
-      functions.error = TestFunctionsException('not-found', 'NOT_FOUND');
-      expect(errorOf(await repository.setAdminRole('u1', true)), AdminErrorMessages.functionsNotDeployed);
-
-      functions.error = TestFunctionsException('failed-precondition', 'The last admin cannot be removed.');
-      expect(errorOf(await repository.setAdminRole('u1', false)), 'The last admin cannot be removed.');
-
-      functions.error = TestFunctionsException('unauthenticated', 'UNAUTHENTICATED');
-      expect(errorOf(await repository.setAdminRole('u1', true)), AdminErrorMessages.sessionExpired);
-
-      expect(errorOf(await repository.setAdminRole(adminUid, false)), "You can't change your own admin role.");
-      expect(functions.calls, hasLength(3));
-    });
-  });
-
   group('deleteUser', () {
     test('calls deleteUserAccount and reports the kept orders', () async {
       functions.results[AdminFunctionNames.deleteUserAccount] = {
@@ -369,6 +349,48 @@ void main() {
       expect(errorOf(await repository.deleteUser('u1')), 'Admins must be demoted before deletion.');
 
       expect(errorOf(await repository.deleteUser(adminUid)), "You can't delete your own account.");
+      expect(await userData('u1'), profile());
+    });
+  });
+
+  group('Spark plan (Cloud Functions disabled, the default)', () {
+    late AdminUserRepositoryImpl spark;
+
+    setUp(() {
+      spark = AdminUserRepositoryImpl(firestore: firestore, auth: signedInAdmin(), functions: functions);
+    });
+
+    test('the account status is written straight to Firestore, no callable', () async {
+      await users().doc('u1').set(profile());
+
+      var change = valueOf(await spark.setAccountStatus('u1', AccountStatus.disabled));
+
+      expect(change.status, AccountStatus.disabled);
+      expect(change.authAccountUpdated, isFalse);
+      expect(functions.calls, isEmpty);
+      var data = await userData('u1');
+      expect(data['accountStatus'], 'disabled');
+      expect(data['updatedBy'], adminUid);
+      expect(data['updatedAt'], isA<Timestamp>());
+      // Only the keys the rules allow an admin to change.
+      expect(data.keys.toSet(), {...profile().keys, 'accountStatus', 'updatedAt', 'updatedBy'});
+    });
+
+    test('an admin, the own account and deleted accounts are refused', () async {
+      await users().doc('boss').set({...profile(), 'role': 'admin'});
+      await users().doc('gone').set({'userId': 'gone', 'accountStatus': 'deleted'});
+
+      expect(errorOf(await spark.setAccountStatus('boss', AccountStatus.restricted)), AdminUserRepositoryImpl.adminStatusLocked);
+      expect(errorOf(await spark.setAccountStatus(adminUid, AccountStatus.restricted)), "You can't change the status of your own account.");
+      expect(errorOf(await spark.setAccountStatus('gone', AccountStatus.active)), 'This account was deleted and can no longer be changed.');
+      expect((await userData('boss')).containsKey('accountStatus'), isFalse);
+      expect(functions.calls, isEmpty);
+    });
+
+    test('deleting an account is available only after the upgrade', () async {
+      await users().doc('u1').set(profile());
+      expect(errorOf(await spark.deleteUser('u1')), 'Available after upgrade.');
+      expect(functions.calls, isEmpty);
       expect(await userData('u1'), profile());
     });
   });

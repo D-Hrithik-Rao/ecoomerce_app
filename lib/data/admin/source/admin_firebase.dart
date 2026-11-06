@@ -18,7 +18,7 @@ class AdminFirebase {
   final FirebaseStorage ? _storage;
   AdminFunctionsGateway ? _functions;
 
-  /// Every collection path and image folder (today's legacy layout).
+  /// Every collection path and image folder (under `Businesses/{bid}`).
   final FirestorePaths paths;
 
   AdminFirebase({
@@ -54,12 +54,12 @@ class AdminFirebase {
   /// Price checks of the onOrderCreated function (admin-readable only).
   CollectionReference<Map<String, dynamic>> get orderAudits => firestore.collection(paths.orderAudits);
 
-  /// Every customer's orders (collection group; admin-only in the rules).
-  Query<Map<String, dynamic>> get allOrders => firestore.collectionGroup(paths.ordersGroup);
+  /// Every order of the business (admins may list it directly; there are
+  /// no collection-group queries).
+  CollectionReference<Map<String, dynamic>> get orders => firestore.collection(paths.orders);
 
-  CollectionReference<Map<String, dynamic>> ordersOf(String userId) {
-    return firestore.collection(paths.userOrders(userId));
-  }
+  /// The orders of one customer.
+  Query<Map<String, dynamic>> ordersOf(String userId) => orders.where('userId', isEqualTo: userId);
 
   /// Uid of the signed-in admin, or null when signed out.
   String ? get currentUserId => auth.currentUser?.uid;

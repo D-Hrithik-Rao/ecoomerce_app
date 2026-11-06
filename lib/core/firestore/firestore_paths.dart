@@ -2,11 +2,11 @@ import '../tenant/business_context.dart';
 
 /// Every Firestore path the apps use, plus the image folders, in one place.
 ///
-/// **Stage 1:** the store-data getters return today's legacy root paths
-/// (`Products`, `Users/{uid}/Cart`, ...), so behaviour is unchanged. Stage 3
-/// switches them to the business-scoped paths under [businessDoc]
-/// (MULTI_BUSINESS_SPEC.md §3.2). The business-scoped and platform paths
-/// below are not used yet.
+/// The store data (catalog, users with their cart and favorites, orders,
+/// audits) lives under the business document `Businesses/{bid}`
+/// (MULTI_BUSINESS_SPEC.md §3.2). Only `Ages` stays global. The legacy root
+/// collections are read-only until the Babli migration is verified; the app
+/// no longer uses them.
 ///
 /// All values are slash-separated paths for `FirebaseFirestore.collection`
 /// and `FirebaseFirestore.doc`. Ids must already be valid document ids.
@@ -21,8 +21,10 @@ class FirestorePaths {
   static const bannersId = 'Banners';
   static const agesId = 'Ages';
   static const orderAuditsId = 'OrderAudits';
+  static const businessesId = 'Businesses';
 
-  /// Storage image folders of the legacy layout (storage.rules today).
+  /// Storage image folders of the legacy root layout (kept for reference and
+  /// for recognising old image URLs; new uploads use the business folders).
   static const legacyProductImagesFolder = '$productsId/Images';
   static const legacyCategoryImagePrefix = '$categoriesId/Images/';
   static const legacyBannerImagePrefix = '$bannersId/Images/';
@@ -39,21 +41,33 @@ class FirestorePaths {
 
   String get businessId => context.businessId;
 
-  // ------------------------------------------------ Store data (legacy root)
+  // ------------------------------------------------------ Business document
 
-  String get products => productsId;
+  String get businesses => businessesId;
+  String get businessDoc => '$businesses/$businessId';
+
+  /// Public mirror of the business (name, logo, lock state), readable
+  /// before sign-in.
+  String get publicProfile => '$businessDoc/Public/profile';
+
+  /// Store settings: `shippingFee`, `freeShippingAbove`, contact details.
+  String get storeSettings => '$businessDoc/Settings/store';
+
+  // ----------------------------------------------- Store data (per business)
+
+  String get products => '$businessDoc/$productsId';
   String product(String productId) => '$products/$productId';
 
-  String get categories => categoriesId;
+  String get categories => '$businessDoc/$categoriesId';
   String category(String categoryId) => '$categories/$categoryId';
 
-  String get banners => bannersId;
+  String get banners => '$businessDoc/$bannersId';
   String banner(String bannerId) => '$banners/$bannerId';
 
-  /// Global age options (stays at the root in the business layout too).
+  /// Global age options (the only store data that stays at the root).
   String get ages => agesId;
 
-  String get users => usersId;
+  String get users => '$businessDoc/$usersId';
   String user(String uid) => '$users/$uid';
 
   String cart(String uid) => '${user(uid)}/$cartId';
@@ -61,61 +75,43 @@ class FirestorePaths {
 
   String favorites(String uid) => '${user(uid)}/$favoritesId';
 
-  /// A customer's orders (today `Users/{uid}/Orders`).
-  String userOrders(String uid) => '${user(uid)}/$ordersId';
-  String userOrder(String uid, String orderId) => '${userOrders(uid)}/$orderId';
+  /// Every order of the business. Shoppers query it with
+  /// `where('userId', '==', uid)`; admins list it directly. Collection-group
+  /// queries are denied by the rules.
+  String get orders => '$businessDoc/$ordersId';
+  String order(String orderId) => '$orders/$orderId';
 
-  /// Collection id for the collection-group query over every customer's
-  /// orders (today: every `Orders` collection).
-  String get ordersGroup => ordersId;
+  /// Price checks (written by Cloud Functions on Blaze only).
+  String get orderAudits => '$businessDoc/$orderAuditsId';
+  String orderAudit(String orderId) => '$orderAudits/$orderId';
 
-  /// Path of [orderId] of [uid], as order audits record it in `orderPath`.
-  String orderPathOf(String uid, String orderId) => userOrder(uid, orderId);
-
-  /// Price checks written by the onOrderCreated function.
-  String get orderAudits => orderAuditsId;
-  String orderAudit(String auditId) => '$orderAudits/$auditId';
-
-  /// Admin actions logged by the existing Cloud Functions.
-  String get adminAuditLog => 'AdminAuditLog';
+  /// Append-only audit entries of admin and Super Admin actions.
+  String get auditLog => '$businessDoc/AuditLog';
 
   // ---------------------------------------------- Images (Storage, Cloudinary)
 
-  /// Storage folder of one product's images, e.g. `Products/Images/p1/`.
-  String productImagesFolder(String productId) => '$legacyProductImagesFolder/$productId/';
+  /// Storage folder of one product's images, e.g.
+  /// `Businesses/babli/Products/Images/p1/`.
+  String productImagesFolder(String productId) => '$businessDoc/$legacyProductImagesFolder/$productId/';
 
   /// Storage folder of category images (ends with '/').
-  String get categoryImagesFolder => legacyCategoryImagePrefix;
+  String get categoryImagesFolder => '$businessDoc/$legacyCategoryImagePrefix';
 
   /// Storage folder of banner images (ends with '/').
-  String get bannerImagesFolder => legacyBannerImagePrefix;
+  String get bannerImagesFolder => '$businessDoc/$legacyBannerImagePrefix';
 
-  /// Prefix of every Cloudinary folder: `babli` today, `businesses/{bid}`
-  /// after the switch (spec §3.3).
-  String get cloudinaryRoot => legacyCloudinaryRoot;
+  /// Prefix of every Cloudinary folder: `businesses/{bid}` (spec §3.3).
+  String get cloudinaryRoot => 'businesses/$businessId';
 
-  /// Cloudinary folder for a Storage-style [folder], e.g.
-  /// `Products/Images/p1/` -> `babli/Products/Images/p1`.
-  String cloudinaryFolder(String folder) => '$cloudinaryRoot/${folder.replaceAll(RegExp(r'/+$'), '')}';
+  /// Cloudinary folder for a Storage-style [folder]:
+  /// `Businesses/babli/Products/Images/p1/` -> `businesses/babli/Products/Images/p1`.
+  /// A folder without the business prefix is placed under it the same way.
+  String cloudinaryFolder(String folder) {
+    var relative = folder.startsWith('$businessDoc/') ? folder.substring(businessDoc.length + 1) : folder;
+    return '$cloudinaryRoot/${relative.replaceAll(RegExp(r'/+$'), '')}';
+  }
 
-  // ------------------------------------- Business scoped (spec §3.2, unused)
-
-  String get businesses => 'Businesses';
-  String get businessDoc => '$businesses/$businessId';
-  String get publicProfile => '$businessDoc/Public/profile';
-  String get storeSettings => '$businessDoc/Settings/store';
-
-  String get businessUsers => '$businessDoc/$usersId';
-  String businessUser(String uid) => '$businessUsers/$uid';
-  String businessCart(String uid) => '${businessUser(uid)}/$cartId';
-  String businessFavorites(String uid) => '${businessUser(uid)}/$favoritesId';
-
-  String get businessProducts => '$businessDoc/$productsId';
-  String get businessCategories => '$businessDoc/$categoriesId';
-  String get businessBanners => '$businessDoc/$bannersId';
-  String get businessOrders => '$businessDoc/$ordersId';
-  String businessOrder(String orderId) => '$businessOrders/$orderId';
-  String get businessOrderAudits => '$businessDoc/$orderAuditsId';
+  // ----------------------------------------- Business administration (§3.2)
 
   String get admins => '$businessDoc/Admins';
   String admin(String uid) => '$admins/$uid';
@@ -133,10 +129,9 @@ class FirestorePaths {
   String get integrations => '$businessDoc/Integrations';
   String integration(String providerId) => '$integrations/$providerId';
 
-  String get businessAuditLog => '$businessDoc/AuditLog';
   String get businessStats => '$businessDoc/Stats/summary';
 
-  // --------------------------------------------- Platform (spec §3.1, unused)
+  // ----------------------------------------------------- Platform (spec §3.1)
 
   String get platformAdmins => 'PlatformAdmins';
   String platformAdmin(String uid) => '$platformAdmins/$uid';

@@ -5,16 +5,14 @@ import 'package:babli_fashion/domain/auth/entity/session_role.dart';
 import 'package:babli_fashion/domain/auth/repository/auth.dart';
 import 'package:babli_fashion/service_locator.dart';
 
-/// Decides where the signed-in user goes: the admin dashboard (verified
-/// `admin` claim), the customer app, or back to sign in when the account has
-/// been deactivated or the session is no longer valid (the user is signed
-/// out in those cases).
+/// Decides where the signed-in user goes: the admin dashboard, the customer
+/// app, a blocked screen (Super Admin in a store app, locked business, store
+/// unavailable), or back to sign in when the account has been deactivated or
+/// the session is no longer valid (the user is signed out in those cases).
 ///
-/// The role check itself is [AuthRepository.checkSession] (which forces an
-/// ID token refresh). Later stages plug the document-based role checks of
-/// the Spark mode (`Businesses/{bid}/Users/{uid}.role`,
-/// `PlatformAdmins/{uid}.active`, business lock state) in there; the
-/// blocked outcomes below already route to their screens.
+/// The role check itself is [AuthRepository.checkSession]: it forces an ID
+/// token refresh, then reads `PlatformAdmins/{uid}`,
+/// `Businesses/{bid}/Users/{uid}.role` and `Public/profile` (lock state).
 class ResolveSessionRoleUseCase implements UseCase<SessionRole, dynamic> {
 
   @override

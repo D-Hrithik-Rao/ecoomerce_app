@@ -2,6 +2,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:babli_fashion/data/order/models/order_status.dart';
 import 'package:babli_fashion/domain/order/entities/order.dart';
+import 'package:babli_fashion/domain/order/order_fees.dart';
 import 'package:babli_fashion/domain/order/order_stage_flow.dart';
 
 import 'product_ordered.dart';
@@ -14,6 +15,8 @@ class OrderModel {
   final double totalPrice;
   final String code;
   final List<OrderStatusModel> orderStatus;
+  final double shippingFee;
+  final double codCharge;
 
   OrderModel({
     required this.products,
@@ -22,15 +25,16 @@ class OrderModel {
     required this.itemCount,
     required this.totalPrice,
     required this.code,
-    required this.orderStatus
+    required this.orderStatus,
+    this.shippingFee = OrderFees.defaultShippingFee,
+    this.codCharge = OrderFees.defaultCodCharge,
   });
 
 
-  /// Orders written at checkout contain only products, createdDate,
-  /// itemCount, totalPrice and shippingAddress. `code` and `orderStatus` are
-  /// added later by an admin status update or the backend, so they fall back
-  /// to a code derived from the document id (pass it as `orderId`) and the
-  /// initial "Order Placed" timeline.
+  /// Checkout stamps `code`, `orderStatus`, `shippingFee` and `codCharge`.
+  /// Orders placed before that may lack them, so they fall back to a code
+  /// derived from the document id (pass it as `orderId`), the initial
+  /// "Order Placed" timeline, the flat 99 shipping fee and no COD charge.
   factory OrderModel.fromMap(Map<String, dynamic> map) {
     var products = List < ProductOrderedModel >.from(
       ((map['products'] as List?) ?? const []).map(
@@ -57,6 +61,8 @@ class OrderModel {
         : OrderStageFlow.initialTimeline(_createdTimestamp(createdDate))
             .map((e) => e.fromEntity())
             .toList(),
+      shippingFee: OrderFees.feeOrNull(map['shippingFee']) ?? OrderFees.defaultShippingFee,
+      codCharge: OrderFees.feeOrNull(map['codCharge']) ?? OrderFees.defaultCodCharge,
     );
   }
 
@@ -77,6 +83,8 @@ extension OrderXModel on OrderModel {
       totalPrice: totalPrice,
       code: code,
       orderStatus: orderStatus.map((e) => e.toEntity()).toList(),
+      shippingFee: shippingFee,
+      codCharge: codCharge,
     );
   }
 }

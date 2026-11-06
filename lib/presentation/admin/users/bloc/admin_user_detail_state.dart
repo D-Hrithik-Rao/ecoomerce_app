@@ -4,7 +4,6 @@ import 'package:babli_fashion/domain/auth/entity/account_status.dart';
 /// A change being saved on the user detail screen. Only one runs at a time.
 enum AdminUserTask {
   status,
-  role,
   delete
 }
 

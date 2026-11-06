@@ -15,7 +15,7 @@ import '../models/admin_order_model.dart';
 import '../source/admin_firebase.dart';
 import '../source/admin_order_source.dart';
 
-/// Orders written by the existing checkout at `Users/{uid}/Orders/{id}`.
+/// Orders written by checkout at `Businesses/{bid}/Orders/{id}`.
 /// Admins only move the status forward; items, prices and addresses stay as
 /// the customer placed them.
 class AdminOrderRepositoryImpl extends AdminOrderRepository {
@@ -102,7 +102,7 @@ class AdminOrderRepositoryImpl extends AdminOrderRepository {
 
     return guardAdmin(() async {
       var stamp = _firebase.adminStamp();
-      var ref = _firebase.ordersOf(order.userId).doc(order.orderId);
+      var ref = _firebase.orders.doc(order.orderId);
       // The price check is written once when the order is created, so it is
       // read alongside the update. fetchPriceAudit never fails; when it finds
       // nothing readable the check the caller already had is kept.

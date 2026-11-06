@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dartz/dartz.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:babli_fashion/core/configs/app_flags.dart';
 import 'package:babli_fashion/core/firestore/firestore_paths.dart';
 import 'package:babli_fashion/domain/admin/entities/admin_user.dart';
 import 'package:babli_fashion/domain/admin/repository/admin_repositories.dart';
@@ -12,21 +13,26 @@ import '../models/admin_user_model.dart';
 import '../source/admin_firebase.dart';
 import '../source/admin_functions_gateway.dart';
 
-/// Users from the existing `Users` collection. Status, role and deletion go
-/// through the admin Cloud Functions (they need the Admin SDK); only the
-/// account status has a Firestore-only fallback for projects without them.
+/// Users of the business (`Businesses/{bid}/Users`). The account status is
+/// written to Firestore through the rules; with Cloud Functions enabled
+/// ([AppFlags.functionsEnabled]) it goes through the setUserAccountStatus
+/// function first, and deleting an account is available. The admin role is
+/// never changed here (admins come only from Super Admin keys).
 class AdminUserRepositoryImpl extends AdminUserRepository {
   static const _userMissing = 'This user no longer exists.';
   static const _userDeleted = 'This account was deleted and can no longer be changed.';
 
   final AdminFirebase _firebase;
+  final AppFlags _flags;
 
   AdminUserRepositoryImpl({
     FirebaseFirestore ? firestore,
     FirebaseAuth ? auth,
     AdminFunctionsGateway ? functions,
     FirestorePaths ? paths,
-  }) : _firebase = AdminFirebase(firestore: firestore, auth: auth, functions: functions, paths: paths);
+    AppFlags ? flags,
+  }) : _firebase = AdminFirebase(firestore: firestore, auth: auth, functions: functions, paths: paths),
+       _flags = flags ?? const AppFlags.fromEnvironment();
 
   @override
   Future<Either<String, List<AdminUserEntity>>> getUsers() {
@@ -102,24 +108,26 @@ class AdminUserRepositoryImpl extends AdminUserRepository {
       if (userId == _firebase.currentUserId) {
         throw const AdminDataException("You can't change the status of your own account.");
       }
-      try {
-        // Also disables (or re-enables) the Firebase Authentication account
-        // and revokes its sessions.
-        await _firebase.functions.call(AdminFunctionNames.setUserAccountStatus, {
-          'uid': userId,
-          'status': status.value,
-        });
-        return AccountStatusChange(status: status, authAccountUpdated: true);
-      } catch (error) {
-        if (!AdminErrorMapper.isFunctionUnavailable(error)) rethrow;
+      if (_flags.functionsEnabled) {
+        try {
+          // Also disables (or re-enables) the Firebase Authentication account
+          // and revokes its sessions.
+          await _firebase.functions.call(AdminFunctionNames.setUserAccountStatus, {
+            'uid': userId,
+            'status': status.value,
+          });
+          return AccountStatusChange(status: status, authAccountUpdated: true);
+        } catch (error) {
+          if (!AdminErrorMapper.isFunctionUnavailable(error)) rethrow;
+        }
       }
 
-      // Functions not deployed: write the Firestore status only. The rules
-      // and the app still enforce it, but the sign-in account stays enabled.
+      // Spark plan (no Cloud Functions): write the Firestore status, which
+      // the rules validate and enforce; the sign-in account stays enabled.
       var ref = _firebase.users.doc(userId);
       var data = await _editableProfile(ref);
       if (data['role'] == 'admin') {
-        throw const AdminDataException("An admin's account status can't be changed. Remove their admin role first.");
+        throw const AdminDataException(adminStatusLocked);
       }
       await ref.update({
         'accountStatus': status.value,
@@ -129,25 +137,17 @@ class AdminUserRepositoryImpl extends AdminUserRepository {
     }, timeout: adminCallableTimeout);
   }
 
-  @override
-  Future<Either<String, bool>> setAdminRole(String userId, bool isAdmin) async {
-    if (!AdminIds.isValid(userId)) return const Left(_userMissing);
-    return guardAdmin(() async {
-      if (userId == _firebase.currentUserId) {
-        throw const AdminDataException("You can't change your own admin role.");
-      }
-      var result = await _firebase.functions.call(AdminFunctionNames.setAdminRole, {
-        'uid': userId,
-        'admin': isAdmin,
-      });
-      var admin = result['admin'];
-      return admin is bool ? admin : isAdmin;
-    }, timeout: adminCallableTimeout);
-  }
+  /// Why an admin's account status can't be changed here.
+  static const adminStatusLocked =
+    "An admin's account status can't be changed. Ask the Super Admin to remove their admin access first.";
+
+  /// Shown for features that need Cloud Functions (Blaze plan).
+  static const availableAfterUpgrade = 'Available after upgrade.';
 
   @override
   Future<Either<String, String>> deleteUser(String userId) async {
     if (!AdminIds.isValid(userId)) return const Left(_userMissing);
+    if (!_flags.functionsEnabled) return const Left(availableAfterUpgrade);
     return guardAdmin(() async {
       if (userId == _firebase.currentUserId) {
         throw const AdminDataException("You can't delete your own account.");

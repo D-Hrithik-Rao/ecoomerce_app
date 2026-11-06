@@ -5,27 +5,39 @@ import 'package:flutter/material.dart';
 
 import '../bloc/admin_user_detail_state.dart';
 
-/// Account deletion. Not offered for your own account; admins must lose
-/// their admin access first.
+/// Account deletion. Needs Cloud Functions: while they are disabled
+/// ([deleteAvailable] false, the Spark plan) the button is hidden and the
+/// section says "Available after upgrade". Not offered for your own account
+/// or for admins.
 class DangerZoneSection extends StatelessWidget {
   final AdminUserDetailState state;
   final VoidCallback onDelete;
+  final bool deleteAvailable;
 
   const DangerZoneSection({
     required this.state,
     required this.onDelete,
+    this.deleteAvailable = false,
     super.key
   });
+
+  static const upgradeNotice = 'Available after upgrade.';
 
   @override
   Widget build(BuildContext context) {
     var palette = context.palette;
     var user = state.user;
     var deleting = state.task == AdminUserTask.delete;
-    var enabled = state.identityLoaded && !state.isBusy && !state.isSelf && !user.isAdmin;
+    var enabled = deleteAvailable && state.identityLoaded && !state.isBusy && !state.isSelf && !user.isAdmin;
 
     Widget ? notice;
-    if (state.isSelf) {
+    if (!deleteAvailable) {
+      notice = AdminNotice(
+        icon: Icons.upgrade_rounded,
+        color: palette.info,
+        message: upgradeNotice,
+      );
+    } else if (state.isSelf) {
       notice = AdminNotice(
         icon: Icons.lock_outline_rounded,
         color: palette.info,
@@ -35,7 +47,7 @@ class DangerZoneSection extends StatelessWidget {
       notice = AdminNotice(
         icon: Icons.admin_panel_settings_outlined,
         color: palette.warning,
-        message: 'This user is an admin. Revoke their admin access before deleting the account.',
+        message: 'This user is an admin. Ask the Super Admin to remove their admin access before deleting the account.',
       );
     }
 
@@ -64,7 +76,7 @@ class DangerZoneSection extends StatelessWidget {
             const SizedBox(height: 12),
             notice,
           ],
-          if (!state.isSelf) ...[
+          if (deleteAvailable && !state.isSelf) ...[
             const SizedBox(height: 14),
             Align(
               alignment: Alignment.centerLeft,

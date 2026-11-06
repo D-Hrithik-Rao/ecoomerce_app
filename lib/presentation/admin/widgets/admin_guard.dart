@@ -7,9 +7,10 @@ import 'package:flutter/material.dart';
 
 import 'admin_host.dart';
 
-/// Shows [child] only after re-verifying the `admin` custom claim with a fresh
-/// ID token. This is a UX gate: Firestore/Storage rules and the Cloud
-/// Functions independently reject non-admin requests.
+/// Shows [child] only after re-verifying the admin role
+/// (`Businesses/{bid}/Users/{uid}.role == 'admin'`, business not locked)
+/// with a fresh ID token. This is a UX gate: firestore.rules check the same
+/// document and reject non-admin requests.
 class AdminGuard extends StatefulWidget {
   final Widget child;
   const AdminGuard({required this.child, super.key});
@@ -43,7 +44,7 @@ class _AdminGuardState extends State<AdminGuard> {
         return BlockedStateView(
           icon: Icons.lock_outline_rounded,
           title: 'Admin access required',
-          message: 'This account is not an administrator. If admin access was granted recently, sign out and sign in again.',
+          message: 'This account is not an administrator of this store, or the store is locked.',
           actions: [
             BlockedStateAction(
               label: 'Go to the store',

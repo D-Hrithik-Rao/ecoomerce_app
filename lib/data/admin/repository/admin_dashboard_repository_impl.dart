@@ -4,7 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dartz/dartz.dart';
 import 'package:babli_fashion/core/constants/admin_config.dart';
 import 'package:babli_fashion/core/firestore/firestore_paths.dart';
-import 'package:babli_fashion/domain/admin/entities/admin_order.dart';
+import 'package:babli_fashion/domain/order/entities/order_stage.dart';
 import 'package:babli_fashion/domain/admin/entities/dashboard_stats.dart';
 import 'package:babli_fashion/domain/admin/repository/admin_repositories.dart';
 import 'package:babli_fashion/domain/auth/entity/account_status.dart';
@@ -16,9 +16,11 @@ import '../models/dashboard_summary.dart';
 import '../source/admin_firebase.dart';
 import '../source/admin_order_source.dart';
 
-/// Overview metrics from the live data. Counts use aggregate queries; order
-/// metrics come from one collection-group read. Any failed query fails the
-/// whole overview, so no number is ever made up.
+/// Overview metrics from the live data of the business. Counts and order
+/// values use aggregate queries (`count()`, `sum()`), so no order or user is
+/// read in full; only the few recent orders and products shown on the
+/// overview are fetched. Any failed query fails the whole overview, so no
+/// number is ever made up.
 class AdminDashboardRepositoryImpl extends AdminDashboardRepository {
   final AdminFirebase _firebase;
   final AdminOrderSource _orders;
@@ -43,14 +45,14 @@ class AdminDashboardRepositoryImpl extends AdminDashboardRepository {
         // are excluded locally, which a count() would need an index for.
         products.where('stock', isLessThanOrEqualTo: AdminConfig.lowStockThreshold).get(),
         products.orderBy('createdDate', descending: true).limit(AdminConfig.overviewListSize).get(),
-        _orders.fetchAll(),
+        _orderSummary(),
       ]);
 
       var allUsers = results[0] as int;
       var deletedUsers = results[1] as int;
       var lowStock = results[4] as QuerySnapshot<Map<String, dynamic>>;
       var recentProducts = results[5] as QuerySnapshot<Map<String, dynamic>>;
-      var orders = DashboardOrderSummary.fromOrders(results[6] as List<AdminOrderEntity>);
+      var orders = results[6] as DashboardOrderSummary;
       var stock = StockSummary.fromProducts(lowStock.docs.map((doc) => doc.data()));
 
       // Names only for the few orders shown on the overview.
@@ -72,6 +74,56 @@ class AdminDashboardRepositoryImpl extends AdminDashboardRepository {
         generatedAt: DateTime.now(),
       );
     });
+  }
+
+  /// Order counts per stage and the open and delivered values from
+  /// aggregate queries on `Businesses/{bid}/Orders`, plus the newest orders.
+  ///
+  /// Orders without a `status` (placed before checkout stamped it) count as
+  /// placed, as firestore.rules treat them: placed = all - the other stages,
+  /// and the open value = all - delivered - cancelled.
+  Future<DashboardOrderSummary> _orderSummary() async {
+    var orders = _firebase.orders;
+    Query<Map<String, dynamic>> inStage(OrderStage stage) => orders.where('status', isEqualTo: stage.value);
+    var totals = await Future.wait([
+      _countAndSum(orders),
+      _countAndSum(inStage(OrderStage.delivered)),
+      _countAndSum(inStage(OrderStage.cancelled)),
+      _countAndSum(inStage(OrderStage.confirmed), withSum: false),
+      _countAndSum(inStage(OrderStage.shipped), withSum: false),
+    ]);
+    var all = totals[0];
+    var delivered = totals[1];
+    var cancelled = totals[2];
+    var confirmed = totals[3];
+    var shipped = totals[4];
+
+    // createdDate is the checkout's `DateTime.toString()`, which sorts by
+    // time; every order has it (createdAt is missing on older orders).
+    var recent = await orders.orderBy('createdDate', descending: true).limit(AdminConfig.overviewListSize).get();
+    var recentOrders = AdminOrderSource.parseDocuments(recent.docs);
+
+    return DashboardOrderSummary(
+      totalOrders: all.count,
+      ordersByStage: {
+        OrderStage.placed: max(0, all.count - confirmed.count - shipped.count - delivered.count - cancelled.count),
+        OrderStage.confirmed: confirmed.count,
+        OrderStage.shipped: shipped.count,
+        OrderStage.delivered: delivered.count,
+        OrderStage.cancelled: cancelled.count,
+      },
+      openOrderValue: max(0, all.sum - delivered.sum - cancelled.sum),
+      deliveredOrderValue: delivered.sum,
+      recentOrders: recentOrders,
+    );
+  }
+
+  Future<({int count, double sum})> _countAndSum(Query<Map<String, dynamic>> query, {bool withSum = true}) async {
+    if (!withSum) return (count: await _count(query), sum: 0.0);
+    var snapshot = await query.aggregate(count(), sum('totalPrice')).get();
+    var total = snapshot.count;
+    if (total == null) throw StateError('Firestore returned no count.');
+    return (count: total, sum: snapshot.getSum('totalPrice') ?? 0.0);
   }
 
   Future<int> _count(Query<Map<String, dynamic>> query) async {

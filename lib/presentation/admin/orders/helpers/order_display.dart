@@ -1,4 +1,3 @@
-import 'package:babli_fashion/common/helper/cart/cart.dart';
 import 'package:babli_fashion/domain/admin/entities/admin_order.dart';
 import 'package:babli_fashion/domain/order/entities/order_stage.dart';
 import 'package:babli_fashion/presentation/admin/helpers/admin_format.dart';
@@ -27,10 +26,6 @@ extension AdminOrderDisplay on AdminOrderEntity {
     var raw = createdDate.trim();
     return raw.isEmpty ? 'Date unknown' : raw;
   }
-
-  /// Recorded total plus the app's flat shipping fee (not stored with the
-  /// order; the same rate the cart and checkout add).
-  double get grandTotal => recordedTotal + CartHelper.shippingCost;
 }
 
 /// Wording of the server price check findings (`PricingIssueType` in

@@ -6,7 +6,8 @@ import 'package:flutter/material.dart';
 import 'settings_tile.dart';
 
 /// Shortcut back to the dashboard for admins browsing the store. Hidden for
-/// customers; the dashboard itself re-verifies the admin claim.
+/// customers and admins of a locked store; the dashboard itself re-verifies
+/// the admin role.
 class AdminDashboardTile extends StatefulWidget {
   const AdminDashboardTile({super.key});
 

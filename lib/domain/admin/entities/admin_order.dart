@@ -1,9 +1,10 @@
 import 'package:babli_fashion/domain/order/entities/order_stage.dart';
 import 'package:babli_fashion/domain/order/entities/order_status.dart';
 import 'package:babli_fashion/domain/order/entities/product_ordered.dart';
+import 'package:babli_fashion/domain/order/order_fees.dart';
 
-/// An order created by the existing checkout flow at
-/// `Users/{userId}/Orders/{orderId}`, as seen by admins.
+/// An order created by checkout at `Businesses/{bid}/Orders/{orderId}`, as
+/// seen by admins. [userId] is the owner (the order's `userId` field).
 class AdminOrderEntity {
   final String orderId;
   final String userId;
@@ -22,8 +23,13 @@ class AdminOrderEntity {
   final int itemCount;
 
   /// `totalPrice` as written by the customer's app at checkout: the items
-  /// subtotal, without the flat shipping fee. Not payment-verified.
+  /// subtotal, without shipping or COD charge. Not payment-verified.
   final double recordedTotal;
+
+  /// Stored with the order at checkout; orders placed before that show the
+  /// old flat rate (99) and no COD charge (see OrderFees).
+  final double shippingFee;
+  final double codCharge;
   final List<ProductOrderedEntity> products;
   final List<OrderStatusEntity> timeline;
   final String ? cancelReason;
@@ -52,6 +58,8 @@ class AdminOrderEntity {
     required this.recordedTotal,
     required this.products,
     required this.timeline,
+    this.shippingFee = OrderFees.defaultShippingFee,
+    this.codCharge = OrderFees.defaultCodCharge,
     this.updatedAt,
     this.cancelReason,
     this.customerName,
@@ -59,7 +67,8 @@ class AdminOrderEntity {
     this.priceAudit,
   });
 
-  String get path => 'Users/$userId/Orders/$orderId';
+  /// Items subtotal as recorded plus the stored shipping fee and COD charge.
+  double get grandTotal => recordedTotal + shippingFee + codCharge;
 
   /// Sum of the line totals stored with the order items.
   double get itemsSubtotal => products.fold(0, (sum, item) => sum + item.totalPrice);
@@ -93,6 +102,8 @@ class AdminOrderEntity {
       shippingAddress: shippingAddress,
       itemCount: itemCount,
       recordedTotal: recordedTotal,
+      shippingFee: shippingFee,
+      codCharge: codCharge,
       products: products,
       timeline: timeline ?? this.timeline,
       cancelReason: cancelReason ?? this.cancelReason,

@@ -23,7 +23,7 @@ void main() {
   late FakeFirebaseFirestore firestore;
   late AdminProductRepositoryImpl repository;
 
-  CollectionReference<Map<String, dynamic>> products() => firestore.collection('Products');
+  CollectionReference<Map<String, dynamic>> products() => firestore.collection('Businesses/babli/Products');
 
   Future<Map<String, dynamic>?> productData(String id) async => (await products().doc(id).get()).data();
 
@@ -256,7 +256,7 @@ void main() {
     var guarded = FakeFirebaseFirestore(securityRules: '''
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /Products/{productId} {
+    match /Businesses/{bid}/Products/{productId} {
       allow read: if true;
       allow write: if productId != 'poison';
     }
@@ -275,9 +275,9 @@ service cloud.firestore {
     expect(result.failures.single.rowNumber, 3);
     expect(result.failures.single.error, AdminErrorMessages.generic);
     expect(progress, [3]);
-    expect((await guarded.collection('Products').doc('good-1').get()).exists, isTrue);
-    expect((await guarded.collection('Products').doc('good-2').get()).exists, isTrue);
-    expect((await guarded.collection('Products').doc('poison').get()).exists, isFalse);
+    expect((await guarded.collection('Businesses/babli/Products').doc('good-1').get()).exists, isTrue);
+    expect((await guarded.collection('Businesses/babli/Products').doc('good-2').get()).exists, isTrue);
+    expect((await guarded.collection('Businesses/babli/Products').doc('poison').get()).exists, isFalse);
   });
 
   test('offline: the SKUs cannot be checked on the server, so nothing is written and the import stops', () async {
@@ -293,12 +293,12 @@ service cloud.firestore {
     expect(result.outcomes.take(50).map((o) => o.error).toSet(), {AdminErrorMessages.unavailable});
     expect(result.outcomes.skip(50).map((o) => o.error), everyElement(startsWith('Not imported: Firebase stopped responding.')));
     expect(offline.serverReads, 1);
-    expect((await offline.collection('Products').get()).docs, isEmpty);
+    expect((await offline.collection('Businesses/babli/Products').get()).docs, isEmpty);
   });
 
   test('the preview plans against the products on the server; the catalog list may use the offline copy', () async {
     var offline = OfflineFirestore();
-    await offline.collection('Products').doc('p1').set(productDoc('p1', extra: {'sku': 'BF-001'}));
+    await offline.collection('Businesses/babli/Products').doc('p1').set(productDoc('p1', extra: {'sku': 'BF-001'}));
     var offlineRepository = repositoryFor(offline);
 
     expect(errorOf(await offlineRepository.getProductsFromServer()), AdminErrorMessages.unavailable);

@@ -53,7 +53,8 @@ void main() {
     var body = latin1.decode(request.bodyBytes);
     expect(body, contains('name="upload_preset"'));
     expect(body, contains('babli_unsigned'));
-    expect(body, contains('babli/Products/Images/p1'));
+    expect(body, contains('businesses/babli/Products/Images/p1'));
+    expect(body, isNot(contains('Businesses/babli')));
   });
 
   test('category photos use the categories folder', () async {
@@ -64,7 +65,7 @@ void main() {
       imageHost: uploader((_) => json(200, {'secure_url': 'https://res.cloudinary.com/demo-cloud/image/upload/v1/c.png'})),
     );
     valueOf(await repository.uploadCategoryImage(bytes: TestImages.png, fileName: 'kids.png'));
-    expect(latin1.decode(requests.single.bodyBytes), contains('babli/Categories/Images'));
+    expect(latin1.decode(requests.single.bodyBytes), contains('businesses/babli/Categories/Images'));
   });
 
   test('local checks still run first: nothing is sent for a bad file', () async {

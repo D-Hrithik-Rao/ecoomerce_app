@@ -20,8 +20,8 @@ void main() {
   late MockFirebaseStorage storage;
   late AdminProductRepositoryImpl repository;
 
-  CollectionReference<Map<String, dynamic>> products() => firestore.collection('Products');
-  CollectionReference<Map<String, dynamic>> categories() => firestore.collection('Categories');
+  CollectionReference<Map<String, dynamic>> products() => firestore.collection('Businesses/babli/Products');
+  CollectionReference<Map<String, dynamic>> categories() => firestore.collection('Businesses/babli/Categories');
 
   Future<Map<String, dynamic>?> productData(String id) async => (await products().doc(id).get()).data();
 
@@ -243,7 +243,7 @@ void main() {
 
       expect(errorOf(await offlineRepository.saveProduct(newDraft())), AdminErrorMessages.unavailable);
       expect(offline.serverReads, 1);
-      expect((await offline.collection('Products').get()).docs, isEmpty);
+      expect((await offline.collection('Businesses/babli/Products').get()).docs, isEmpty);
     });
 
     test('archive and stock updates keep working for products without an SKU', () async {
@@ -300,7 +300,7 @@ void main() {
     });
 
     test('deleteProduct removes the document but keeps its images for past orders', () async {
-      var own = await putImage('Products/Images/p1/1_front.jpg');
+      var own = await putImage('Businesses/babli/Products/Images/p1/1_front.jpg');
       await products().doc('p1').set(productDoc('p1', images: [
         own,
         'https://picsum.photos/seed/p1/600/600',
@@ -313,7 +313,7 @@ void main() {
       expect(message, '"Classic T-Shirt" was deleted.');
       expect((await products().doc('p1').get()).exists, isFalse);
       // Orders, carts and favorites keep this URL in their own copies.
-      expect(stored('Products/Images/p1/1_front.jpg'), isTrue);
+      expect(stored('Businesses/babli/Products/Images/p1/1_front.jpg'), isTrue);
       expect((await products().doc('p2').get()).exists, isTrue);
     });
 
@@ -337,7 +337,7 @@ void main() {
       ));
 
       var path = storage.storedDataMap.keys.single;
-      expect(path, matches(RegExp(r'^Products/Images/p1/\d+_My_Photo_1\.jpg$')));
+      expect(path, matches(RegExp(r'^Businesses/babli/Products/Images/p1/\d+_My_Photo_1\.jpg$')));
       expect(metadataOf(path)['contentType'], 'image/jpeg');
       expect(url, endsWith(path));
     });
@@ -394,7 +394,7 @@ void main() {
       var url = valueOf(await repository.uploadCategoryImage(bytes: TestImages.png, fileName: 'Men.png'));
 
       var path = storage.storedDataMap.keys.single;
-      expect(path, matches(RegExp(r'^Categories/Images/\d+_Men\.png$')));
+      expect(path, matches(RegExp(r'^Businesses/babli/Categories/Images/\d+_Men\.png$')));
       expect(metadataOf(path)['contentType'], 'image/png');
       expect(url, endsWith(path));
     });
@@ -477,8 +477,8 @@ void main() {
     });
 
     test('deleting an unused category removes it and its own unshared image', () async {
-      var image = await putImage('Categories/Images/1_bags.jpg');
-      var sharedImage = await putImage('Categories/Images/2_sale.jpg');
+      var image = await putImage('Businesses/babli/Categories/Images/1_bags.jpg');
+      var sharedImage = await putImage('Businesses/babli/Categories/Images/2_sale.jpg');
       await categories().doc('bags').set({'categoryId': 'bags', 'title': 'Bags', 'image': image});
       await categories().doc('sale').set({'categoryId': 'sale', 'title': 'Sale', 'image': sharedImage});
       await categories().doc('offers').set({'categoryId': 'offers', 'title': 'Offers', 'image': sharedImage});
@@ -494,9 +494,9 @@ void main() {
 
       expect((await categories().doc('bags').get()).exists, isFalse);
       expect((await categories().doc('sale').get()).exists, isFalse);
-      expect(stored('Categories/Images/1_bags.jpg'), isFalse);
+      expect(stored('Businesses/babli/Categories/Images/1_bags.jpg'), isFalse);
       // Still used by "Offers".
-      expect(stored('Categories/Images/2_sale.jpg'), isTrue);
+      expect(stored('Businesses/babli/Categories/Images/2_sale.jpg'), isTrue);
     });
   });
 }

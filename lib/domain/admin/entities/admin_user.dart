@@ -15,8 +15,8 @@ class AdminUserEntity {
   final String ? image;
   final AccountStatus accountStatus;
 
-  /// Mirror of the `admin` custom claim (`role: 'admin'`), written only by
-  /// trusted server code. Display only; never used for authorization.
+  /// `role == 'admin'`: set only by activating an admin key from the Super
+  /// Admin (firestore.rules), never from this app's user screens.
   final bool isAdmin;
 
   const AdminUserEntity({

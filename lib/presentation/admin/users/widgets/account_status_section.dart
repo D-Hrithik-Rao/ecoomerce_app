@@ -41,7 +41,7 @@ class AccountStatusSection extends StatelessWidget {
     if (state.isSelf) {
       lockedReason = "This is your account. You can't change its status.";
     } else if (user.isAdmin) {
-      lockedReason = "An admin's account status can't be changed. Revoke their admin access first.";
+      lockedReason = "An admin's account status can't be changed. Ask the Super Admin to remove their admin access first.";
     }
     var canChange = state.identityLoaded && !state.isBusy && lockedReason == null;
     // Locked or saving: the other options fade. While the signed-in account

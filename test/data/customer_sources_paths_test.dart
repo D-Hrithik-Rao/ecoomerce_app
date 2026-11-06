@@ -10,7 +10,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../support/sample_data.dart';
 
-/// The customer data sources read and write today's legacy paths through
+/// The customer data sources read and write the business paths
+/// (`Businesses/babli/...`) through
 /// FirestorePaths (injected Firestore and Auth, default paths).
 void main() {
   const uid = 'u1';
@@ -30,10 +31,10 @@ void main() {
     expect(BannerRepositoryImpl.new, returnsNormally);
   });
 
-  test('categories, products and banners come from the root collections', () async {
-    await db.doc('Categories/men').set({'categoryId': 'men', 'title': 'Men', 'image': ''});
-    await db.doc('Products/p1').set({'productId': 'p1', 'title': 'Tee', 'salesNumber': 30, 'categoryId': 'men'});
-    await db.doc('Banners/b1').set({'title': 'Sale', 'image': 'https://x/y.png', 'active': true, 'order': 0});
+  test('categories, products and banners come from the business collections', () async {
+    await db.doc('Businesses/babli/Categories/men').set({'categoryId': 'men', 'title': 'Men', 'image': ''});
+    await db.doc('Businesses/babli/Products/p1').set({'productId': 'p1', 'title': 'Tee', 'salesNumber': 30, 'categoryId': 'men'});
+    await db.doc('Businesses/babli/Banners/b1').set({'title': 'Sale', 'image': 'https://x/y.png', 'active': true, 'order': 0});
 
     var categories = await CategoryFirebaseServiceImpl(firestore: db).getCategories();
     expect(categories.getOrElse(() => []), hasLength(1));
@@ -46,15 +47,15 @@ void main() {
     expect(banners.getOrElse(() => []), hasLength(1));
   });
 
-  test('favorites live under Users/{uid}/Favorites', () async {
+  test('favorites live under Businesses/babli/Users/{uid}/Favorites', () async {
     var products = ProductFirebaseServiceImpl(firestore: db, auth: auth);
     var product = SampleData.products.first;
     expect((await products.addOrRemoveFavoriteProduct(product)).getOrElse(() => null), isTrue);
-    expect((await db.collection('Users/$uid/Favorites').get()).docs, hasLength(1));
+    expect((await db.collection('Businesses/babli/Users/$uid/Favorites').get()).docs, hasLength(1));
     expect(await products.isFavorite(product.productId), isTrue);
   });
 
-  test('cart and orders live under Users/{uid}', () async {
+  test('the cart lives under the business user; My Orders queries the business orders by userId', () async {
     var orders = OrderFirebaseServiceImpl(firestore: db, auth: auth);
     var added = await orders.addToCart(AddToCartReq(
       productId: 'p1',
@@ -68,15 +69,20 @@ void main() {
       createdDate: DateTime(2026, 11, 6).toString(),
     ));
     expect(added.isRight(), isTrue);
-    var cart = await db.collection('Users/$uid/Cart').get();
+    var cart = await db.collection('Businesses/babli/Users/$uid/Cart').get();
     expect(cart.docs, hasLength(1));
 
     expect(await orders.removeCartProduct(cart.docs.first.id), isA<Object>());
-    expect((await db.collection('Users/$uid/Cart').get()).docs, isEmpty);
+    expect((await db.collection('Businesses/babli/Users/$uid/Cart').get()).docs, isEmpty);
 
-    await db.collection('Users/$uid/Orders').add({'code': 'A1'});
+    await db.collection('Businesses/babli/Orders').add({'code': 'A1', 'userId': uid});
+    await db.collection('Businesses/babli/Orders').add({'code': 'B2', 'userId': 'someone-else'});
+    // Legacy and other-business orders are never listed.
+    await db.collection('Users/$uid/Orders').add({'code': 'OLD', 'userId': uid});
+    await db.collection('Businesses/acme/Orders').add({'code': 'ACME', 'userId': uid});
     var listed = (await orders.getOrders()).getOrElse(() => []) as List;
     expect(listed.single['orderId'], isNotEmpty);
+    expect(listed.single['code'], 'A1');
   });
 
   test('signed out: cart reads fail as before', () async {
@@ -84,8 +90,8 @@ void main() {
     expect((await orders.getCartProducts()).isLeft(), isTrue);
   });
 
-  test('profile and account status come from Users/{uid}', () async {
-    await db.doc('Users/$uid').set({'firstName': 'Asha', 'accountStatus': 'restricted'});
+  test('profile and account status come from Businesses/babli/Users/{uid}', () async {
+    await db.doc('Businesses/babli/Users/$uid').set({'firstName': 'Asha', 'accountStatus': 'restricted'});
     var service = AuthFirebaseServiceImpl(firestore: db, auth: auth);
     var user = (await service.getUser()).getOrElse(() => null) as Map?;
     expect(user?['firstName'], 'Asha');

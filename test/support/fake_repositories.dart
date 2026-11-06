@@ -127,8 +127,6 @@ class FakeAdminUserRepository extends AdminUserRepository {
   Future<Either<String, AccountStatusChange>> setAccountStatus(String userId, AccountStatus status) async =>
     Right(AccountStatusChange(status: status, authAccountUpdated: false));
   @override
-  Future<Either<String, bool>> setAdminRole(String userId, bool isAdmin) async => Right(isAdmin);
-  @override
   Future<Either<String, String>> deleteUser(String userId) async => const Right('Account deleted.');
   @override
   Future<Either<String, List<String>>> getAgeOptions() async => const Right(SampleData.ageOptions);

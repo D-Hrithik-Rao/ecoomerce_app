@@ -251,15 +251,13 @@ void main() {
     });
   });
 
-  group('AdminOrderPath', () {
-    test('accepts only Users/{uid}/Orders/{id}', () {
-      var path = AdminOrderPath.parse('Users/u1/Orders/o1');
-      expect(path!.userId, 'u1');
-      expect(path.orderId, 'o1');
-      expect(AdminOrderPath.parse('Orders/o1'), isNull);
-      expect(AdminOrderPath.parse('Archive/u1/Orders/o1'), isNull);
-      expect(AdminOrderPath.parse('Users/u1/Cart/c1'), isNull);
-      expect(AdminOrderPath.parse('Shops/s1/Users/u1/Orders/o1'), isNull);
+  group('AdminOrderModel.ownerOf', () {
+    test("the order's userId, else the fallback", () {
+      expect(AdminOrderModel.ownerOf({'userId': 'u1'}), 'u1');
+      expect(AdminOrderModel.ownerOf({'userId': 'u1'}, fallback: 'u2'), 'u1');
+      expect(AdminOrderModel.ownerOf({}, fallback: 'u2'), 'u2');
+      expect(AdminOrderModel.ownerOf({'userId': ''}), '');
+      expect(AdminOrderModel.ownerOf({'userId': 7}, fallback: 'u2'), 'u2');
     });
   });
 

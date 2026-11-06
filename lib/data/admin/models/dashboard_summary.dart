@@ -4,7 +4,8 @@ import 'package:babli_fashion/domain/order/entities/order_stage.dart';
 
 import 'admin_order_model.dart';
 
-/// Order metrics of the overview, computed from every order document.
+/// Order metrics of the overview. The dashboard builds it from aggregate
+/// queries; [DashboardOrderSummary.fromOrders] computes the same from a list.
 class DashboardOrderSummary {
   final int totalOrders;
 

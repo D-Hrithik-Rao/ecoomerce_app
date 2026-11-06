@@ -9,20 +9,20 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'support/admin_test_support.dart';
 
-/// Records the top-level collection of every collection and document
+/// Records the path of every collection and document
 /// reference the repository opens, so tests can check which data it reads.
 class _RecordingFirestore extends FakeFirebaseFirestore {
   final opened = <String>[];
 
   @override
   CollectionReference<Map<String, dynamic>> collection(String path) {
-    opened.add(path.split('/').first);
+    opened.add(path);
     return super.collection(path);
   }
 
   @override
   DocumentReference<Map<String, dynamic>> doc(String path) {
-    opened.add(path.split('/').first);
+    opened.add(path);
     return super.doc(path);
   }
 }
@@ -32,11 +32,16 @@ class _RecordingFirestore extends FakeFirebaseFirestore {
 const _auditsUnreadableRules = '''
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /Users/{document=**} {
-      allow read, write: if true;
-    }
-    match /OrderAudits/{auditId} {
-      allow write: if true;
+    match /Businesses/{bid} {
+      match /Users/{document=**} {
+        allow read, write: if true;
+      }
+      match /Orders/{document=**} {
+        allow read, write: if true;
+      }
+      match /OrderAudits/{auditId} {
+        allow write: if true;
+      }
     }
   }
 }''';
@@ -55,12 +60,12 @@ void main() {
   late _RecordingFirestore firestore;
   late AdminOrderRepositoryImpl repository;
 
-  CollectionReference<Map<String, dynamic>> users() => firestore.collection('Users');
+  CollectionReference<Map<String, dynamic>> users() => firestore.collection('Businesses/babli/Users');
 
-  CollectionReference<Map<String, dynamic>> audits() => firestore.collection('OrderAudits');
+  CollectionReference<Map<String, dynamic>> audits() => firestore.collection('Businesses/babli/OrderAudits');
 
   DocumentReference<Map<String, dynamic>> orderRef(String uid, String id) {
-    return users().doc(uid).collection('Orders').doc(id);
+    return firestore.collection('Businesses/babli/Orders').doc(id);
   }
 
   /// An `OrderAudits` document as the onOrderCreated Cloud Function writes it.
@@ -72,7 +77,7 @@ void main() {
     return {
       'userId': uid,
       'orderId': id,
-      'orderPath': 'Users/$uid/Orders/$id',
+      'orderPath': 'Businesses/babli/Orders/$id',
       'recordedTotal': 1398,
       'expectedSubtotal': expectedSubtotal,
       'matches': matches,
@@ -81,6 +86,14 @@ void main() {
       'checkedAt': Timestamp.fromDate(checkedAt),
     };
   }
+
+  /// Writes an order of [uid] as checkout does (with its `userId`).
+  Future<void> putOrder(String uid, String id, Map<String, dynamic> data) {
+    return orderRef(uid, id).set({...data, 'userId': uid});
+  }
+
+  /// A check whose `orderPath` names an order elsewhere (a legacy path).
+  final otherOrdersCheck = {...auditDoc('u9', placedId), 'orderPath': 'Users/u9/Orders/$placedId'};
 
   Future<Map<String, dynamic>> orderData(String uid, String id) async => (await orderRef(uid, id).get()).data()!;
 
@@ -118,8 +131,8 @@ void main() {
     });
     // u3 has an order but no profile document.
 
-    await orderRef('u1', placedId).set(checkoutOrder(createdDate: placedAt));
-    await orderRef('u1', shippedId).set(checkoutOrder(
+    await putOrder('u1', placedId, checkoutOrder(createdDate: placedAt));
+    await putOrder('u1', shippedId, checkoutOrder(
       createdDate: shippedOrderAt,
       lineTotal: 2499,
       extra: {
@@ -133,13 +146,15 @@ void main() {
         ],
       },
     ));
-    await orderRef('u2', deletedCustomerId).set(checkoutOrder(createdDate: DateTime(2026, 10, 5)));
-    await orderRef('u3', noProfileId).set({...checkoutOrder(createdDate: DateTime(2026, 10, 7)), 'createdDate': 'not a date'});
+    await putOrder('u2', deletedCustomerId, checkoutOrder(createdDate: DateTime(2026, 10, 5)));
+    await putOrder('u3', noProfileId, {...checkoutOrder(createdDate: DateTime(2026, 10, 7)), 'createdDate': 'not a date'});
 
-    // Other `Orders` collections that the collection-group query also sees.
-    await firestore.collection('Archive').doc('x').collection('Orders').doc('stray')
+    // Orders outside this business are never listed: the legacy root
+    // layout and another business.
+    await firestore.collection('Users').doc('u1').collection('Orders').doc('stray')
       .set(checkoutOrder(createdDate: DateTime(2026, 10, 20)));
-    await firestore.collection('Orders').doc('top-level').set(checkoutOrder(createdDate: DateTime(2026, 10, 21)));
+    await firestore.collection('Businesses/acme/Orders').doc('other-business')
+      .set(checkoutOrder(createdDate: DateTime(2026, 10, 21), extra: {'userId': 'u1'}));
   });
 
   group('reading orders', () {
@@ -150,7 +165,9 @@ void main() {
 
       var placed = orders[2];
       expect(placed.userId, 'u1');
-      expect(placed.path, 'Users/u1/Orders/$placedId');
+      expect(placed.shippingFee, 99);
+      expect(placed.codCharge, 0);
+      expect(placed.grandTotal, 1497.0);
       expect(placed.code, 'AAAABBBB');
       expect(placed.stage, OrderStage.placed);
       expect(placed.hasStoredStatus, isFalse);
@@ -256,12 +273,12 @@ void main() {
 
       // The check of another customer's order with the same id is never
       // used; this order has no fallback document.
-      await audits().doc(placedId).set(auditDoc('u9', placedId));
+      await audits().doc(placedId).set(otherOrdersCheck);
       expect((await loadOrder('u1', placedId)).priceAudit, isNull);
     });
 
     test('getOrder reads the fallback document when an order with the same id was checked first', () async {
-      await audits().doc(placedId).set(auditDoc('u9', placedId));
+      await audits().doc(placedId).set(otherOrdersCheck);
       await audits().doc('${placedId}_u1').set(auditDoc('u1', placedId,
         matches: false,
         expectedSubtotal: null,
@@ -291,7 +308,7 @@ void main() {
       expect(audit.checkedAt, isNull);
 
       await audits().doc(placedId).set({
-        'orderPath': 'Users/u1/Orders/$placedId',
+        'orderPath': 'Businesses/babli/Orders/$placedId',
         'matches': true,
         'issues': [
           'not an issue',
@@ -310,9 +327,9 @@ void main() {
 
     test('a check that cannot be read fails neither the order read nor a status update', () async {
       var restricted = FakeFirebaseFirestore(securityRules: _auditsUnreadableRules);
-      await restricted.collection('Users').doc('u1').collection('Orders').doc(placedId)
-        .set(checkoutOrder(createdDate: placedAt));
-      await restricted.collection('OrderAudits').doc(placedId).set(auditDoc('u1', placedId));
+      await restricted.doc('Businesses/babli/Orders/$placedId')
+        .set(checkoutOrder(createdDate: placedAt, extra: {'userId': 'u1'}));
+      await restricted.doc('Businesses/babli/OrderAudits/$placedId').set(auditDoc('u1', placedId));
       var restrictedRepository = AdminOrderRepositoryImpl(firestore: restricted, auth: signedInAdmin());
 
       var order = valueOf(await restrictedRepository.getOrder(userId: 'u1', orderId: placedId));
@@ -350,14 +367,14 @@ void main() {
       var all = valueOf(await repository.getOrders());
       var mine = valueOf(await repository.getUserOrders('u1'));
 
-      expect(firestore.opened, isNot(contains('OrderAudits')));
+      expect(firestore.opened.where((path) => path.contains('OrderAudits')), isEmpty);
       expect(all, hasLength(4));
       expect(mine, hasLength(2));
       expect([...all, ...mine].every((order) => order.priceAudit == null), isTrue);
 
       // The single-order read does read it, so the recording sees such reads.
       await loadOrder('u1', placedId);
-      expect(firestore.opened, contains('OrderAudits'));
+      expect(firestore.opened.where((path) => path.contains('OrderAudits')), isNotEmpty);
     });
   });
 
@@ -495,8 +512,8 @@ void main() {
     });
 
     test('refuses hand-edited orders the rules would reject, with a clear message', () async {
-      await orderRef('u1', 'legacy-status').set(checkoutOrder(createdDate: placedAt, extra: {'status': 'processing'}));
-      await orderRef('u1', 'legacy-timeline').set(checkoutOrder(createdDate: placedAt, extra: {
+      await putOrder('u1', 'legacy-status', checkoutOrder(createdDate: placedAt, extra: {'status': 'processing'}));
+      await putOrder('u1', 'legacy-timeline', checkoutOrder(createdDate: placedAt, extra: {
         'orderStatus': [
           step('Order Placed', true, placedAt),
           step('Shipped', true, DateTime(2026, 10, 2)),

@@ -1,4 +1,5 @@
 import 'package:babli_fashion/core/configs/theme/theme_extensions.dart';
+import 'package:babli_fashion/di/core_registrar.dart';
 import 'package:babli_fashion/domain/admin/entities/admin_order.dart';
 import 'package:babli_fashion/domain/admin/entities/admin_user.dart';
 import 'package:babli_fashion/domain/auth/entity/account_status.dart';
@@ -113,9 +114,11 @@ class _AdminUserDetailViewState extends State<_AdminUserDetailView> {
       onEdit: state.isBusy ? null : _editProfile,
     );
     var status = AccountStatusSection(state: state, onSelect: _changeStatus);
-    var access = state.isDeleted ? null : AdminAccessSection(state: state, onChange: _setAdmin);
+    var access = state.isDeleted ? null : AdminAccessSection(state: state);
     var orders = UserOrdersSection(onOpen: _openOrder, onRetry: _reloadOrders);
-    var danger = state.isDeleted ? null : DangerZoneSection(state: state, onDelete: _deleteAccount);
+    var danger = state.isDeleted
+      ? null
+      : DangerZoneSection(state: state, onDelete: _deleteAccount, deleteAvailable: registeredFlags().functionsEnabled);
 
     if (width < 900) {
       return SingleChildScrollView(
@@ -251,41 +254,6 @@ class _AdminUserDetailViewState extends State<_AdminUserDetailView> {
           isError: change.status == AccountStatus.disabled,
         );
       },
-    );
-  }
-
-  Future<void> _setAdmin(bool grant) async {
-    var cubit = context.read<AdminUserDetailCubit>();
-    var blocked = cubit.roleBlockedReason(grant);
-    if (blocked != null) {
-      showAdminMessage(context, blocked, isError: true);
-      return;
-    }
-    var name = cubit.state.user.title;
-    var confirmed = await showConfirmDialog(
-      context,
-      title: grant ? 'Grant admin access?' : 'Revoke admin access?',
-      message: grant
-        ? '$name will be able to manage orders, products, categories and users, including other '
-          "people's accounts. They must sign out and sign in again before they can open the dashboard."
-        : '$name will no longer be able to manage the store. They must sign in again for the '
-          'change to take full effect in the app.',
-      confirmLabel: grant ? 'Grant access' : 'Revoke access',
-      cancelLabel: 'Not now',
-      destructive: !grant,
-    );
-    if (!confirmed || !mounted) return;
-
-    var result = await cubit.setAdminRole(grant);
-    if (!mounted) return;
-    result.fold(
-      (error) => showAdminMessage(context, error, isError: true),
-      (admin) => showAdminMessage(
-        context,
-        admin
-          ? 'Admin access granted to $name. They must sign in again to use it.'
-          : 'Admin access revoked for $name. It takes full effect when they sign in again.',
-      ),
     );
   }
 

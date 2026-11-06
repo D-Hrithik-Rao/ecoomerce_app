@@ -30,17 +30,17 @@ abstract class AdminUserRepository {
 
   Future<Either<String, AdminUserEntity>> updateProfile(String userId, UserProfileUpdate update);
 
-  /// Writes `accountStatus` through the setUserAccountStatus Cloud Function,
-  /// which also disables/enables the Firebase Authentication account. When
-  /// the functions are not deployed it falls back to writing the Firestore
-  /// field only (see [AccountStatusChange.authAccountUpdated]).
+  /// Writes `accountStatus` to the user's Firestore profile (validated by
+  /// firestore.rules). Only when Cloud Functions are enabled
+  /// (`FUNCTIONS_ENABLED`) does it go through the setUserAccountStatus
+  /// function, which also disables/enables the Firebase Authentication
+  /// account (see [AccountStatusChange.authAccountUpdated]). Admins are added
+  /// and removed only through Super Admin keys, never here.
   Future<Either<String, AccountStatusChange>> setAccountStatus(String userId, AccountStatus status);
 
-  /// Grants or revokes the `admin` custom claim (Cloud Function).
-  Future<Either<String, bool>> setAdminRole(String userId, bool isAdmin);
-
   /// Deletes the Firebase Authentication account and profile data (Cloud
-  /// Function). Order history is kept as a business record.
+  /// Function; fails with "Available after upgrade" while Cloud Functions are
+  /// disabled). Order history is kept as a business record.
   Future<Either<String, String>> deleteUser(String userId);
 
   /// Values from the existing `Ages` collection, for editing a user's age.

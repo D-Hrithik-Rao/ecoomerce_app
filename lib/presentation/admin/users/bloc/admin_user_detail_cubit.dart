@@ -8,9 +8,9 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import 'admin_user_detail_state.dart';
 
-/// Profile, account status, admin access and deletion of one user. Every
-/// change goes through the admin use cases; the Firestore rules and the
-/// Cloud Functions enforce the same limits as the checks here.
+/// Profile, account status and deletion of one user. Every
+/// change goes through the admin use cases; firestore.rules enforce the
+/// same limits as the checks here. Admin access is shown, never changed.
 class AdminUserDetailCubit extends Cubit<AdminUserDetailState> {
   AdminUserDetailCubit(AdminUserEntity user) : super(AdminUserDetailState(user: user));
 
@@ -70,7 +70,7 @@ class AdminUserDetailCubit extends Cubit<AdminUserDetailState> {
     if (current.isDeleted) return _deleted;
     if (current.isSelf) return "You can't change the status of your own account.";
     if (current.user.isAdmin) {
-      return "An admin's account status can't be changed. Revoke their admin access first.";
+      return "An admin's account status can't be changed. Ask the Super Admin to remove their admin access first.";
     }
     if (!AccountStatus.assignable.contains(status)) return 'Choose Active, Restricted or Deactivated.';
     if (current.user.accountStatus == status) {
@@ -114,56 +114,6 @@ class AdminUserDetailCubit extends Cubit<AdminUserDetailState> {
     );
   }
 
-  /// Why admin access cannot be granted ([isAdmin] true) or revoked now, or
-  /// null when it can.
-  String ? roleBlockedReason(bool isAdmin) {
-    var current = state;
-    if (current.isBusy) return _busy;
-    if (!current.identityLoaded) return _checkingIdentity;
-    if (current.isDeleted) return _deleted;
-    if (current.isSelf) return "You can't change your own admin access.";
-    if (current.user.isAdmin == isAdmin) {
-      return isAdmin ? 'This user is already an admin.' : 'This user is not an admin.';
-    }
-    if (isAdmin && current.user.accountStatus != AccountStatus.active) {
-      return 'Restore full access to this account before granting admin access.';
-    }
-    return null;
-  }
-
-  /// Grants or revokes admin access; returns whether the user is an admin
-  /// afterwards.
-  Future<Either<String, bool>> setAdminRole(bool isAdmin) async {
-    var blocked = roleBlockedReason(isAdmin);
-    if (blocked != null) return Left(blocked);
-
-    var userId = state.user.userId;
-    _mutation++;
-    emit(state.startTask(AdminUserTask.role));
-
-    Either<String, bool> result;
-    try {
-      result = await sl<SetAdminRoleUseCase>().call(
-        params: SetAdminRoleParams(userId: userId, isAdmin: isAdmin),
-      );
-    } catch (_) {
-      result = const Left(_saveError);
-    }
-    if (isClosed) return result;
-
-    return result.fold<Either<String, bool>>(
-      (error) {
-        emit(state.finishTask());
-        return Left(error);
-      },
-      (admin) {
-        _mutation++;
-        emit(state.finishTask(user: state.user.copyWith(isAdmin: admin), changed: true));
-        return Right(admin);
-      },
-    );
-  }
-
   /// Why the account cannot be deleted now, or null when it can.
   String ? deleteBlockedReason() {
     var current = state;
@@ -171,7 +121,7 @@ class AdminUserDetailCubit extends Cubit<AdminUserDetailState> {
     if (!current.identityLoaded) return _checkingIdentity;
     if (current.isDeleted) return 'This account was already deleted.';
     if (current.isSelf) return "You can't delete your own account.";
-    if (current.user.isAdmin) return 'Revoke admin access before deleting this account.';
+    if (current.user.isAdmin) return "Admin accounts can't be deleted here. Ask the Super Admin to remove their admin access first.";
     return null;
   }
 

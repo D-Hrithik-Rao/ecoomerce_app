@@ -41,7 +41,7 @@ class Authenticated extends SplashResolved {
   SessionRole get role => SessionRole.customer;
 }
 
-/// Signed in with a verified `admin` custom claim.
+/// Signed in as a verified admin of this business (Users role).
 class AdminAuthenticated extends SplashResolved {
   @override
   SessionRole get role => SessionRole.admin;

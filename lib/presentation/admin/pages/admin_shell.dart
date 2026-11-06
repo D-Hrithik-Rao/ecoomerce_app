@@ -10,7 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 /// Entry point of the admin dashboard. Reached after sign-in/splash when the
-/// user's ID token carries the `admin` claim, or from Settings for admins.
+/// user is an admin of this business (Users role), or from Settings.
 class AdminShell extends StatelessWidget {
   const AdminShell({super.key});
 

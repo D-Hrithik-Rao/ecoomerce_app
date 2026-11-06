@@ -1,4 +1,5 @@
 import 'package:babli_fashion/common/helper/navigator/app_navigator.dart';
+import 'package:babli_fashion/common/helper/product/price_format.dart';
 import 'package:babli_fashion/common/widgets/appbar/app_bar.dart';
 import 'package:babli_fashion/common/widgets/ui/app_ui.dart';
 import 'package:babli_fashion/domain/order/entities/order.dart';
@@ -36,6 +37,8 @@ class OrderDetailPage extends StatelessWidget {
             ),
             const SizedBox(height: 24,),
             _items(context),
+            const SizedBox(height: 24,),
+            _totals(context),
             const SizedBox(height: 24,),
             _shipping(context)
           ],
@@ -163,6 +166,62 @@ class OrderDetailPage extends StatelessWidget {
             ),
           ),
         )
+      ],
+    );
+  }
+
+  /// Subtotal, the shipping fee and COD charge stored with the order, and
+  /// the grand total.
+  Widget _totals(BuildContext context) {
+    var palette = context.palette;
+    Widget row(String label, String value, {bool total = false}) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                label,
+                style: TextStyle(
+                  color: total ? palette.textEmphasis : palette.textMuted,
+                  fontWeight: total ? FontWeight.w700 : FontWeight.w400,
+                  fontSize: total ? 16 : 14,
+                ),
+              ),
+            ),
+            Text(
+              value,
+              style: TextStyle(
+                color: palette.textEmphasis,
+                fontWeight: total ? FontWeight.w700 : FontWeight.w500,
+                fontSize: total ? 16 : 14,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _title(context, 'Payment summary'),
+        const SizedBox(height: 12),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          decoration: AppDecor.card(context),
+          child: Column(
+            children: [
+              row('Subtotal', PriceFormat.rupees(orderEntity.totalPrice)),
+              row('Shipping', PriceFormat.rupees(orderEntity.shippingFee)),
+              if (orderEntity.codCharge > 0)
+                row('Cash on delivery charge', PriceFormat.rupees(orderEntity.codCharge)),
+              Divider(height: 16, color: context.isDarkMode ? palette.border : palette.divider),
+              row('Total', PriceFormat.rupees(orderEntity.grandTotal), total: true),
+            ],
+          ),
+        ),
       ],
     );
   }

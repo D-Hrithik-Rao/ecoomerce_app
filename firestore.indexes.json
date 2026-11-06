@@ -17,6 +17,14 @@
       ]
     },
     {
+      "collectionGroup": "Orders",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "status", "order": "ASCENDING" },
+        { "fieldPath": "totalPrice", "order": "ASCENDING" }
+      ]
+    },
+    {
       "collectionGroup": "AdminKeys",
       "queryScope": "COLLECTION",
       "fields": [

@@ -168,29 +168,35 @@ class AuthFirebaseServiceImpl extends AuthFirebaseService {
     }
   }
 
+  /// True when the signed-in user is an admin of this business whose store
+  /// is not locked ([SessionCheck.admin]). Roles come from documents
+  /// (MULTI_BUSINESS_SPEC.md §0); [forceRefresh] also refreshes the ID token
+  /// first, so a disabled or revoked account is not let in.
   @override
   Future<bool> isAdmin({bool forceRefresh = false}) async {
     if (forceRefresh) return await checkSession() == SessionCheck.admin;
     var currentUser = _authInstance.currentUser;
     if (currentUser == null) return false;
-    try {
-      var token = await currentUser.getIdTokenResult().timeout(const Duration(seconds: 3));
-      return token.claims?['admin'] == true;
-    } catch (e) {
-      return false;
-    }
+    return await roleFromDocuments(currentUser.uid) == SessionCheck.admin;
   }
 
+  /// Refreshes the ID token with the server (the only way to learn that the
+  /// account was disabled, deleted or its sessions revoked), then decides
+  /// the role from documents:
+  /// - `PlatformAdmins/{uid}.active`: [SessionCheck.superAdminInStoreApp]
+  /// - `Businesses/{bid}/Users/{uid}.role == 'admin'`: [SessionCheck.admin],
+  ///   or [SessionCheck.adminLocked] while `Public/profile.status` is
+  ///   'locked'
+  /// - a shopper while the profile is locked with `lockMode` 'all':
+  ///   [SessionCheck.storeUnavailable]
+  /// - otherwise [SessionCheck.customer].
+  /// Custom claims are ignored.
   @override
   Future<SessionCheck> checkSession() async {
     var currentUser = _authInstance.currentUser;
     if (currentUser == null) return SessionCheck.expired;
     try {
-      // The admin claim can only be set server-side (Admin SDK). A forced
-      // refresh picks up a claim granted after the current token was issued,
-      // and fails when an admin disabled or revoked the account.
-      var token = await currentUser.getIdTokenResult(true).timeout(const Duration(seconds: 6));
-      return token.claims?['admin'] == true ? SessionCheck.admin : SessionCheck.customer;
+      await currentUser.getIdToken(true).timeout(const Duration(seconds: 6));
     } on FirebaseAuthException catch (e) {
       switch (e.code) {
         case 'user-disabled':
@@ -200,25 +206,42 @@ class AuthFirebaseServiceImpl extends AuthFirebaseService {
         case 'invalid-user-token':
           return SessionCheck.expired;
         default:
-          return _cachedSession();
+          // Server not reachable: the documents below come from the offline
+          // copy when there is one. The rules check the same documents.
+          break;
       }
     } catch (e) {
       // Offline or slow network (timeout).
-      return _cachedSession();
     }
+    return roleFromDocuments(currentUser.uid);
   }
 
-  /// Uses the cached token when the server cannot be reached. A revoked,
-  /// expired or disabled session never keeps admin access this way: the
-  /// SDK signs such users out when a refresh is rejected.
-  Future<SessionCheck> _cachedSession() async {
-    var currentUser = _authInstance.currentUser;
-    if (currentUser == null) return SessionCheck.expired;
+  /// The role of [uid] from `PlatformAdmins/{uid}`, the business `Users`
+  /// profile and `Public/profile`. A document that can't be read counts as
+  /// missing, so the user is at most treated as a customer (the rules
+  /// enforce the same documents server-side).
+  Future<SessionCheck> roleFromDocuments(String uid) async {
+    var results = await Future.wait([
+      _readOrNull(_paths.platformAdmin(uid)),
+      _readOrNull(_paths.user(uid)),
+      _readOrNull(_paths.publicProfile),
+    ]);
+    var platformAdmin = results[0];
+    var user = results[1];
+    var profile = results[2];
+    if (platformAdmin?['active'] == true) return SessionCheck.superAdminInStoreApp;
+    var locked = profile?['status'] == 'locked';
+    if (user?['role'] == 'admin') return locked ? SessionCheck.adminLocked : SessionCheck.admin;
+    if (locked && profile?['lockMode'] == 'all') return SessionCheck.storeUnavailable;
+    return SessionCheck.customer;
+  }
+
+  Future<Map<String, dynamic> ?> _readOrNull(String path) async {
     try {
-      var token = await currentUser.getIdTokenResult().timeout(const Duration(seconds: 3));
-      return token.claims?['admin'] == true ? SessionCheck.admin : SessionCheck.customer;
+      var doc = await _db.doc(path).get().timeout(const Duration(seconds: 6));
+      return doc.data();
     } catch (e) {
-      return SessionCheck.customer;
+      return null;
     }
   }
 

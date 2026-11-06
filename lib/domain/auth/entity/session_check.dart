@@ -1,27 +1,31 @@
-/// Result of refreshing the signed-in user's ID token with the server.
+/// Result of checking the signed-in user's session: the ID token is
+/// refreshed with the server, then the role is read from documents
+/// (MULTI_BUSINESS_SPEC.md §0; custom claims are ignored).
 enum SessionCheck {
-  /// Valid session whose token carries the `admin` claim.
+  /// `Businesses/{bid}/Users/{uid}.role == 'admin'` and the business is not
+  /// locked.
   admin,
 
-  /// Valid session without the admin claim. Also used when the server could
-  /// not be reached and the cached token has no admin claim.
+  /// Valid session without an admin role (also when the role documents
+  /// could not be read).
   customer,
 
-  /// Firebase Authentication reports the account as disabled (deactivated by
-  /// an admin through the setUserAccountStatus Cloud Function).
+  /// Firebase Authentication reports the account as disabled.
   disabled,
 
   /// The session is no longer valid: the user was deleted, their sessions
   /// were revoked, or nobody is signed in.
   expired,
 
-  /// A platform Super Admin (no tenant) signed in to a store app. Not
-  /// produced yet (multi-business stages).
+  /// A platform Super Admin (`PlatformAdmins/{uid}.active`) signed in to a
+  /// store app.
   superAdminInStoreApp,
 
-  /// An admin of a business the Super Admin has locked. Not produced yet.
+  /// An admin of a business the Super Admin has locked
+  /// (`Public/profile.status == 'locked'`).
   adminLocked,
 
-  /// The store is locked for everyone (`lockMode: 'all'`). Not produced yet.
+  /// A shopper while the store is locked for everyone
+  /// (`status == 'locked'` and `lockMode == 'all'`).
   storeUnavailable,
 }

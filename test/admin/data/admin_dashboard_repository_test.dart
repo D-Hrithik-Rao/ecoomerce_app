@@ -13,21 +13,21 @@ void main() {
     late FakeFirebaseFirestore firestore;
 
     Future<void> addOrder(String uid, String id, DateTime created, double total, [String ? status]) {
-      return firestore.collection('Users').doc(uid).collection('Orders').doc(id).set(checkoutOrder(
+      return firestore.collection('Businesses/babli/Orders').doc(id).set(checkoutOrder(
         createdDate: created,
         lineTotal: total,
-        extra: {if (status != null) 'status': status},
+        extra: {'userId': uid, if (status != null) 'status': status},
       ));
     }
 
     setUp(() async {
       firestore = FakeFirebaseFirestore();
-      var users = firestore.collection('Users');
+      var users = firestore.collection('Businesses/babli/Users');
       await users.doc('u1').set({'firstName': 'Zoe', 'lastName': 'Adams', 'email': 'zoe@example.com', 'userId': 'u1'});
       await users.doc('u2').set({'firstName': 'Amit', 'lastName': 'Shah', 'email': 'amit@example.com', 'userId': 'u2'});
       await users.doc('u3').set({'userId': 'u3', 'accountStatus': 'deleted'});
 
-      var products = firestore.collection('Products');
+      var products = firestore.collection('Businesses/babli/Products');
       Future<void> addProduct(String id, int day, Map<String, dynamic> extra) {
         return products.doc(id).set(productDoc(id, created: DateTime(2026, 10, day), extra: extra));
       }
@@ -45,6 +45,12 @@ void main() {
       await addOrder('u2', 'o-delivered1', DateTime(2026, 10, 4), 400, 'delivered');
       await addOrder('u3', 'o-cancelled', DateTime(2026, 10, 5), 500, 'cancelled');
       await addOrder('u1', 'o-delivered2', DateTime(2026, 10, 6), 50, 'delivered');
+
+      // Legacy root orders and other businesses' orders are not counted.
+      await firestore.collection('Users/u1/Orders').doc('legacy').set(checkoutOrder(createdDate: DateTime(2026, 10, 9)));
+      await firestore.collection('Businesses/acme/Orders').doc('other')
+        .set(checkoutOrder(createdDate: DateTime(2026, 10, 9), extra: {'userId': 'u1', 'status': 'delivered'}));
+      await firestore.collection('Users').doc('legacy-user').set({'userId': 'legacy-user'});
     });
 
     test('computes every metric from the live collections', () async {

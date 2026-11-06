@@ -39,7 +39,7 @@ class AdminUserModel {
       age: _optionalText(map['age']),
       image: _optionalText(map['image']),
       accountStatus: AccountStatus.fromValue(map['accountStatus']),
-      // Display mirror of the admin claim, written only by trusted code.
+      // The business admin role (set by admin key activation only).
       isAdmin: map['role'] == 'admin',
     );
   }

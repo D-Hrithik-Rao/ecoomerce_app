@@ -1,8 +1,11 @@
+import '../../../domain/order/order_fees.dart';
 import '../../../domain/order/entities/product_ordered.dart';
 
 class CartHelper {
 
-  static const double shippingCost = 99;
+  /// Flat rate shown at checkout until the COD checkout (Stage 5) shows the
+  /// store's fee; the order stores the fee from Settings/store.
+  static const double shippingCost = OrderFees.defaultShippingFee;
 
   static double calculateCartSubtotal(List<ProductOrderedEntity> products) {
     double subtotalPrice = 0;

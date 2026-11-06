@@ -73,19 +73,6 @@ class SetAccountStatusUseCase implements UseCase<Either<String, AccountStatusCha
   }
 }
 
-class SetAdminRoleParams {
-  final String userId;
-  final bool isAdmin;
-  const SetAdminRoleParams({required this.userId, required this.isAdmin});
-}
-
-class SetAdminRoleUseCase implements UseCase<Either<String, bool>, SetAdminRoleParams> {
-  @override
-  Future<Either<String, bool>> call({SetAdminRoleParams ? params}) {
-    return sl<AdminUserRepository>().setAdminRole(params!.userId, params.isAdmin);
-  }
-}
-
 class DeleteUserUseCase implements UseCase<Either<String, String>, String> {
   @override
   Future<Either<String, String>> call({String ? params}) {

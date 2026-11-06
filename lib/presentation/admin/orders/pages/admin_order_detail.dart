@@ -1,4 +1,3 @@
-import 'package:babli_fashion/common/helper/cart/cart.dart';
 import 'package:babli_fashion/core/configs/theme/theme_extensions.dart';
 import 'package:babli_fashion/domain/admin/entities/admin_order.dart';
 import 'package:babli_fashion/domain/order/entities/order_stage.dart';
@@ -500,7 +499,9 @@ class _TotalsSection extends StatelessWidget {
         children: [
           AdminInfoRow(label: 'Items subtotal', value: AdminFormat.currency(order.itemsSubtotal)),
           AdminInfoRow(label: 'Recorded order total', value: AdminFormat.currency(order.recordedTotal)),
-          AdminInfoRow(label: 'Shipping (app flat rate)', value: AdminFormat.currency(CartHelper.shippingCost)),
+          AdminInfoRow(label: 'Shipping', value: AdminFormat.currency(order.shippingFee)),
+          if (order.codCharge > 0)
+            AdminInfoRow(label: 'Cash on delivery charge', value: AdminFormat.currency(order.codCharge)),
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 6),
             child: Divider(),
@@ -509,8 +510,8 @@ class _TotalsSection extends StatelessWidget {
           const SizedBox(height: 8),
           Text(
             'Items subtotal adds up the line totals. The recorded total is the amount saved at '
-            'checkout (items only). Shipping is the app\'s flat rate, which the cart adds at '
-            'checkout but is not stored with the order.',
+            'checkout (items only). Shipping and the cash on delivery charge are stored with the '
+            'order; orders placed before that show the old flat shipping rate.',
             style: TextStyle(color: palette.textMuted, fontSize: 12, height: 1.4),
           ),
           if (order.totalMismatch) ...[

@@ -8,28 +8,16 @@ import 'package:babli_fashion/domain/order/entities/order_stage.dart';
 import 'package:babli_fashion/domain/order/order_stage_flow.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
-/// Location of a customer order document: `Users/{userId}/Orders/{orderId}`.
-class AdminOrderPath {
-  final String userId;
-  final String orderId;
-
-  const AdminOrderPath({required this.userId, required this.orderId});
-
-  /// Null for any other path, e.g. an `Orders` collection elsewhere that a
-  /// collection-group query also returns.
-  static AdminOrderPath ? parse(String path) {
-    var segments = path.split('/');
-    if (segments.length != 4) return null;
-    if (segments[0] != FirestorePaths.usersId || segments[2] != FirestorePaths.ordersId) return null;
-    if (segments[1].isEmpty || segments[3].isEmpty) return null;
-    return AdminOrderPath(userId: segments[1], orderId: segments[3]);
-  }
-}
-
-/// Reads order documents into [AdminOrderEntity]. Products, totals, the
-/// code fallback and the timeline fallback come from the customer
+/// Reads order documents into [AdminOrderEntity]. Products, totals, fees,
+/// the code fallback and the timeline fallback come from the customer
 /// [OrderModel], so admins see exactly what the customer's My Orders shows.
 class AdminOrderModel {
+
+  /// Owner of an order document: its `userId`, else [fallback].
+  static String ownerOf(Map<String, dynamic> data, {String fallback = ''}) {
+    var owner = data['userId'];
+    return owner is String && owner.isNotEmpty ? owner : fallback;
+  }
 
   static AdminOrderEntity fromMap({
     required String userId,
@@ -59,6 +47,8 @@ class AdminOrderModel {
       shippingAddress: order.shippingAddress,
       itemCount: order.itemCount,
       recordedTotal: order.totalPrice,
+      shippingFee: order.shippingFee,
+      codCharge: order.codCharge,
       products: order.products.map((e) => e.toEntity()).toList(),
       timeline: timeline,
       cancelReason: cancelReason is String && cancelReason.trim().isNotEmpty ? cancelReason : null,
@@ -123,8 +113,9 @@ class AdminPriceAuditModel {
 
   /// False when [data] is the check of a different order: its `orderPath`
   /// (or, without one, its `userId` or `orderId`) names another order.
-  /// [expectedPath] is the order's document path (default: the legacy
-  /// `Users/{userId}/Orders/{orderId}`).
+  /// [expectedPath] is the order's document path,
+  /// `Businesses/{bid}/Orders/{orderId}`; without it a stored `orderPath`
+  /// only has to end with `/Orders/{orderId}`.
   static bool isFor(
     Map<String, dynamic> data, {
     required String userId,
@@ -133,7 +124,9 @@ class AdminPriceAuditModel {
   }) {
     var orderPath = data['orderPath'];
     if (orderPath is String) {
-      return orderPath == (expectedPath ?? '${FirestorePaths.usersId}/$userId/${FirestorePaths.ordersId}/$orderId');
+      return expectedPath != null
+        ? orderPath == expectedPath
+        : orderPath.endsWith('/${FirestorePaths.ordersId}/$orderId');
     }
     var owner = data['userId'];
     var id = data['orderId'];

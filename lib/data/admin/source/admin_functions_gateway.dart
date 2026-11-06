@@ -3,9 +3,6 @@ import 'package:cloud_functions/cloud_functions.dart';
 
 /// Names of the admin callable Cloud Functions (see functions/).
 class AdminFunctionNames {
-  /// {uid, admin: bool} -> {uid, admin}
-  static const setAdminRole = 'setAdminRole';
-
   /// {uid, status: 'active'|'restricted'|'disabled'} -> {uid, status, authDisabled}
   static const setUserAccountStatus = 'setUserAccountStatus';
 

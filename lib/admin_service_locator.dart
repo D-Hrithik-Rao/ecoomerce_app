@@ -20,7 +20,7 @@ void registerAdminDependencies() {
   // Repositories (lazy so nothing touches Firebase until first use)
 
   sl.registerLazySingleton<AdminDashboardRepository>(() => AdminDashboardRepositoryImpl(paths: registeredPaths()));
-  sl.registerLazySingleton<AdminUserRepository>(() => AdminUserRepositoryImpl(paths: registeredPaths()));
+  sl.registerLazySingleton<AdminUserRepository>(() => AdminUserRepositoryImpl(paths: registeredPaths(), flags: registeredFlags()));
   sl.registerLazySingleton<AdminProductRepository>(() => AdminProductRepositoryImpl(paths: registeredPaths()));
   sl.registerLazySingleton<AdminOrderRepository>(() => AdminOrderRepositoryImpl(paths: registeredPaths()));
   sl.registerLazySingleton<AdminBannerRepository>(() => AdminBannerRepositoryImpl(paths: registeredPaths()));
@@ -34,7 +34,6 @@ void registerAdminDependencies() {
   sl.registerSingleton<GetAdminUserUseCase>(GetAdminUserUseCase());
   sl.registerSingleton<UpdateUserProfileUseCase>(UpdateUserProfileUseCase());
   sl.registerSingleton<SetAccountStatusUseCase>(SetAccountStatusUseCase());
-  sl.registerSingleton<SetAdminRoleUseCase>(SetAdminRoleUseCase());
   sl.registerSingleton<DeleteUserUseCase>(DeleteUserUseCase());
   sl.registerSingleton<GetAgeOptionsUseCase>(GetAgeOptionsUseCase());
 
