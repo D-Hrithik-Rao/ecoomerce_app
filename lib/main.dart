@@ -1,6 +1,7 @@
 import 'package:babli_fashion/common/bloc/theme/theme_cubit.dart';
 import 'package:babli_fashion/core/configs/theme/app_theme.dart';
 import 'package:babli_fashion/core/configs/theme/theme_preferences.dart';
+import 'package:babli_fashion/core/tenant/auth_tenant_configurator.dart';
 import 'package:babli_fashion/presentation/splash/bloc/splash_cubit.dart';
 import 'package:babli_fashion/presentation/splash/pages/splash.dart';
 import 'package:babli_fashion/service_locator.dart';
@@ -16,6 +17,9 @@ Future<void> main() async {
     options: DefaultFirebaseOptions.currentPlatform
   );
   await initializeDependencies();
+  // Before any auth call: sign in to the business's tenant (no-op for the
+  // default project-level pool).
+  await sl<AuthTenantConfigurator>().configure();
   final themePreferences = await ThemePreferences.load();
   runApp(MyApp(themePreferences: themePreferences));
 }

@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import 'package:babli_fashion/core/firestore/firestore_paths.dart';
+
 /// Bucket and object path of a file in Cloud Storage.
 class StorageLocation {
   final String bucket;
@@ -11,13 +13,16 @@ class StorageLocation {
 /// Storage folders and upload rules for admin images. Keep in sync with
 /// storage.rules: only JPEG, PNG, WEBP and GIF under 5 MB, with the content
 /// type set explicitly.
+///
+/// The folders themselves come from [FirestorePaths] (one place for every
+/// location that will move under `Businesses/{bid}`); the repositories use
+/// the instance values of their [FirestorePaths]. These constants are the
+/// legacy layout.
 class AdminStorage {
 
-  static const productImagesFolder = 'Products/Images';
-  static const categoryImagesFolder = 'Categories/Images';
-  static const categoryImagePrefix = '$categoryImagesFolder/';
-  static const bannerImagesFolder = 'Banners/Images';
-  static const bannerImagePrefix = '$bannerImagesFolder/';
+  static const productImagesFolder = FirestorePaths.legacyProductImagesFolder;
+  static const categoryImagePrefix = FirestorePaths.legacyCategoryImagePrefix;
+  static const bannerImagePrefix = FirestorePaths.legacyBannerImagePrefix;
 
   /// storage.rules accept files strictly smaller than this.
   static const maxImageBytes = 5 * 1024 * 1024;

@@ -4,7 +4,7 @@ import 'package:babli_fashion/domain/product/entities/product.dart';
 import 'package:flutter/material.dart';
 
 import 'admin_form_theme.dart';
-import 'admin_network_image.dart';
+import '../../widgets/admin_network_image.dart';
 import 'product_badges.dart';
 import 'stock_dialog.dart';
 

@@ -6,7 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../helpers/product_filters.dart';
 import 'admin_form_theme.dart';
-import 'admin_network_image.dart';
+import '../../widgets/admin_network_image.dart';
 import 'product_badges.dart';
 
 enum ProductMenuAction {

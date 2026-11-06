@@ -34,7 +34,7 @@ class AdminImageUploader {
     var name = AdminStorage.storageFileName(fileName, contentType);
     if (_imageHost.isConfigured) {
       // e.g. "Products/Images/p1/" -> "babli/Products/Images/p1"
-      var cloudFolder = 'babli/${folder.replaceAll(RegExp(r'/+$'), '')}';
+      var cloudFolder = _firebase.paths.cloudinaryFolder(folder);
       return guardAdmin(
         () => _imageHost.upload(bytes: bytes, fileName: name, folder: cloudFolder),
         // The uploader has its own time limit and messages.

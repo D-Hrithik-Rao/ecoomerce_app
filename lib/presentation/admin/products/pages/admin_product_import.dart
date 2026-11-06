@@ -204,7 +204,7 @@ class _ProductImportViewState extends State<_ProductImportView> {
           : 'Saving ${importRowCount(state.total)}…',
         footer: AdminNotice(
           icon: Icons.info_outline_rounded,
-          accent: palette.info,
+          color: palette.info,
           message: 'Keep this screen open until the import finishes.',
         ),
       );

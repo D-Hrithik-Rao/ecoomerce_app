@@ -1,3 +1,4 @@
+import 'package:babli_fashion/core/firestore/firestore_paths.dart';
 import 'package:babli_fashion/data/order/models/order.dart';
 import 'package:babli_fashion/data/order/models/order_status.dart';
 import 'package:babli_fashion/data/order/models/product_ordered.dart';
@@ -19,7 +20,7 @@ class AdminOrderPath {
   static AdminOrderPath ? parse(String path) {
     var segments = path.split('/');
     if (segments.length != 4) return null;
-    if (segments[0] != 'Users' || segments[2] != 'Orders') return null;
+    if (segments[0] != FirestorePaths.usersId || segments[2] != FirestorePaths.ordersId) return null;
     if (segments[1].isEmpty || segments[3].isEmpty) return null;
     return AdminOrderPath(userId: segments[1], orderId: segments[3]);
   }
@@ -113,7 +114,7 @@ class AdminOrderModel {
 /// `recorded`, `message`), `lineCount` and `checkedAt`. Parsing never
 /// throws: values with an unexpected type are left out.
 class AdminPriceAuditModel {
-  static const collection = 'OrderAudits';
+  static const collection = FirestorePaths.orderAuditsId;
 
   /// Document the function uses instead of `OrderAudits/{orderId}` when that
   /// one already holds the check of another order with the same id (an order
@@ -122,9 +123,18 @@ class AdminPriceAuditModel {
 
   /// False when [data] is the check of a different order: its `orderPath`
   /// (or, without one, its `userId` or `orderId`) names another order.
-  static bool isFor(Map<String, dynamic> data, {required String userId, required String orderId}) {
+  /// [expectedPath] is the order's document path (default: the legacy
+  /// `Users/{userId}/Orders/{orderId}`).
+  static bool isFor(
+    Map<String, dynamic> data, {
+    required String userId,
+    required String orderId,
+    String ? expectedPath,
+  }) {
     var orderPath = data['orderPath'];
-    if (orderPath is String) return orderPath == 'Users/$userId/Orders/$orderId';
+    if (orderPath is String) {
+      return orderPath == (expectedPath ?? '${FirestorePaths.usersId}/$userId/${FirestorePaths.ordersId}/$orderId');
+    }
     var owner = data['userId'];
     var id = data['orderId'];
     return (owner is! String || owner == userId) && (id is! String || id == orderId);

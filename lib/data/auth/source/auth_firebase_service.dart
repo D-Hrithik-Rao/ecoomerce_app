@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dartz/dartz.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
+import '../../../core/firestore/firestore_paths.dart';
 import '../../../domain/auth/entity/account_status.dart';
 import '../../../domain/auth/entity/session_check.dart';
 import '../models/user_creation_req.dart';
@@ -24,18 +25,35 @@ abstract class AuthFirebaseService {
 
 class AuthFirebaseServiceImpl extends AuthFirebaseService {
 
+  final FirebaseFirestore ? _firestore;
+  final FirebaseAuth ? _auth;
+  final FirestorePaths _paths;
+
+  /// Defaults are resolved on first use, so creating the service (e.g. when
+  /// it is registered in get_it) never touches Firebase.
+  AuthFirebaseServiceImpl({
+    FirebaseFirestore ? firestore,
+    FirebaseAuth ? auth,
+    FirestorePaths ? paths,
+  }) : _firestore = firestore,
+       _auth = auth,
+       _paths = paths ?? const FirestorePaths.fromEnvironment();
+
+  FirebaseFirestore get _db => _firestore ?? FirebaseFirestore.instance;
+
+  FirebaseAuth get _authInstance => _auth ?? FirebaseAuth.instance;
 
   @override
   Future<Either> signup(UserCreationReq user) async {
     try {
 
-      var returnedData = await FirebaseAuth.instance.createUserWithEmailAndPassword(
+      var returnedData = await _authInstance.createUserWithEmailAndPassword(
         email: user.email!,
         password: user.password!
       );
 
-     await FirebaseFirestore.instance.collection('Users').doc(
-        returnedData.user!.uid
+     await _db.doc(
+        _paths.user(returnedData.user!.uid)
       ).set(
         {
           'firstName' : user.firstName,
@@ -67,7 +85,7 @@ class AuthFirebaseServiceImpl extends AuthFirebaseService {
   @override
   Future<Either> getAges() async {
     try {
-      var returnedData = await FirebaseFirestore.instance.collection('Ages').get();
+      var returnedData = await _db.collection(_paths.ages).get();
       return Right(
         returnedData.docs
       );
@@ -81,7 +99,7 @@ class AuthFirebaseServiceImpl extends AuthFirebaseService {
   @override
   Future<Either> signin(UserSigninReq user) async {
      try {
-       await FirebaseAuth.instance.signInWithEmailAndPassword(
+       await _authInstance.signInWithEmailAndPassword(
         email: user.email!,
         password: user.password!
       );
@@ -113,7 +131,7 @@ class AuthFirebaseServiceImpl extends AuthFirebaseService {
   @override
   Future<Either> sendPasswordResetEmail(String email) async {
     try {
-      await FirebaseAuth.instance.sendPasswordResetEmail(email: email);
+      await _authInstance.sendPasswordResetEmail(email: email);
       return const Right(
         'Password reset email is sent'
       );
@@ -126,7 +144,7 @@ class AuthFirebaseServiceImpl extends AuthFirebaseService {
   
   @override
   Future<bool> isLoggedIn() async {
-    if (FirebaseAuth.instance.currentUser != null) {
+    if (_authInstance.currentUser != null) {
       return true;
     } else {
       return false;
@@ -136,8 +154,8 @@ class AuthFirebaseServiceImpl extends AuthFirebaseService {
   @override
   Future<Either> getUser() async {
     try {
-    var currentUser = FirebaseAuth.instance.currentUser;
-    var userData = await FirebaseFirestore.instance.collection('Users').doc(
+    var currentUser = _authInstance.currentUser;
+    var userData = await _db.collection(_paths.users).doc(
       currentUser?.uid
     ).get().then((value) => value.data());
     return Right(
@@ -153,7 +171,7 @@ class AuthFirebaseServiceImpl extends AuthFirebaseService {
   @override
   Future<bool> isAdmin({bool forceRefresh = false}) async {
     if (forceRefresh) return await checkSession() == SessionCheck.admin;
-    var currentUser = FirebaseAuth.instance.currentUser;
+    var currentUser = _authInstance.currentUser;
     if (currentUser == null) return false;
     try {
       var token = await currentUser.getIdTokenResult().timeout(const Duration(seconds: 3));
@@ -165,7 +183,7 @@ class AuthFirebaseServiceImpl extends AuthFirebaseService {
 
   @override
   Future<SessionCheck> checkSession() async {
-    var currentUser = FirebaseAuth.instance.currentUser;
+    var currentUser = _authInstance.currentUser;
     if (currentUser == null) return SessionCheck.expired;
     try {
       // The admin claim can only be set server-side (Admin SDK). A forced
@@ -194,7 +212,7 @@ class AuthFirebaseServiceImpl extends AuthFirebaseService {
   /// expired or disabled session never keeps admin access this way: the
   /// SDK signs such users out when a refresh is rejected.
   Future<SessionCheck> _cachedSession() async {
-    var currentUser = FirebaseAuth.instance.currentUser;
+    var currentUser = _authInstance.currentUser;
     if (currentUser == null) return SessionCheck.expired;
     try {
       var token = await currentUser.getIdTokenResult().timeout(const Duration(seconds: 3));
@@ -206,10 +224,10 @@ class AuthFirebaseServiceImpl extends AuthFirebaseService {
 
   @override
   Future<AccountStatus> getAccountStatus() async {
-    var currentUser = FirebaseAuth.instance.currentUser;
+    var currentUser = _authInstance.currentUser;
     if (currentUser == null) return AccountStatus.active;
     try {
-      var userData = await FirebaseFirestore.instance.collection('Users').doc(
+      var userData = await _db.collection(_paths.users).doc(
         currentUser.uid
       ).get().timeout(const Duration(seconds: 6));
       return AccountStatus.fromValue(userData.data()?['accountStatus']);
@@ -223,7 +241,7 @@ class AuthFirebaseServiceImpl extends AuthFirebaseService {
   @override
   Future<Either> signOut() async {
     try {
-      await FirebaseAuth.instance.signOut();
+      await _authInstance.signOut();
       return const Right('Signed out');
     } catch (e) {
       return const Left('Could not sign out. Please try again.');
@@ -232,7 +250,7 @@ class AuthFirebaseServiceImpl extends AuthFirebaseService {
 
   @override
   String ? currentUserId() {
-    return FirebaseAuth.instance.currentUser?.uid;
+    return _authInstance.currentUser?.uid;
   }
 
 }

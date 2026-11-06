@@ -4,7 +4,7 @@ import 'package:babli_fashion/domain/category/entity/category.dart';
 import 'package:babli_fashion/presentation/admin/products/helpers/admin_image_picker.dart';
 import 'package:babli_fashion/presentation/admin/products/helpers/form_values.dart';
 import 'package:babli_fashion/presentation/admin/products/widgets/admin_form_theme.dart';
-import 'package:babli_fashion/presentation/admin/products/widgets/admin_network_image.dart';
+import 'package:babli_fashion/presentation/admin/widgets/admin_network_image.dart';
 import 'package:babli_fashion/presentation/admin/products/widgets/image_url_dialog.dart';
 import 'package:babli_fashion/presentation/admin/widgets/admin_app_bar.dart';
 import 'package:babli_fashion/presentation/admin/widgets/admin_cards.dart';

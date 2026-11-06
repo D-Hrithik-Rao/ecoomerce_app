@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dartz/dartz.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:babli_fashion/core/firestore/firestore_paths.dart';
 import 'package:babli_fashion/domain/admin/entities/admin_user.dart';
 import 'package:babli_fashion/domain/admin/repository/admin_repositories.dart';
 import 'package:babli_fashion/domain/auth/entity/account_status.dart';
@@ -24,7 +25,8 @@ class AdminUserRepositoryImpl extends AdminUserRepository {
     FirebaseFirestore ? firestore,
     FirebaseAuth ? auth,
     AdminFunctionsGateway ? functions,
-  }) : _firebase = AdminFirebase(firestore: firestore, auth: auth, functions: functions);
+    FirestorePaths ? paths,
+  }) : _firebase = AdminFirebase(firestore: firestore, auth: auth, functions: functions, paths: paths);
 
   @override
   Future<Either<String, List<AdminUserEntity>>> getUsers() {

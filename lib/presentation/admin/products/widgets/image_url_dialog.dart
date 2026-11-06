@@ -3,7 +3,7 @@ import 'package:babli_fashion/presentation/admin/widgets/admin_form_theme.dart';
 import 'package:flutter/material.dart';
 
 import '../helpers/form_values.dart';
-import 'admin_network_image.dart';
+import '../../widgets/admin_network_image.dart';
 
 /// Asks for an http(s) image URL and shows a preview. Returns the trimmed URL,
 /// or null when dismissed.

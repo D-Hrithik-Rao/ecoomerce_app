@@ -9,6 +9,12 @@ import 'package:babli_fashion/service_locator.dart';
 /// `admin` claim), the customer app, or back to sign in when the account has
 /// been deactivated or the session is no longer valid (the user is signed
 /// out in those cases).
+///
+/// The role check itself is [AuthRepository.checkSession] (which forces an
+/// ID token refresh). Later stages plug the document-based role checks of
+/// the Spark mode (`Businesses/{bid}/Users/{uid}.role`,
+/// `PlatformAdmins/{uid}.active`, business lock state) in there; the
+/// blocked outcomes below already route to their screens.
 class ResolveSessionRoleUseCase implements UseCase<SessionRole, dynamic> {
 
   @override
@@ -23,6 +29,13 @@ class ResolveSessionRoleUseCase implements UseCase<SessionRole, dynamic> {
       case SessionCheck.expired:
         await repository.signOut();
         return SessionRole.signedOut;
+      // Blocked states keep the session, so "Refresh access" can check again.
+      case SessionCheck.superAdminInStoreApp:
+        return SessionRole.superAdminInStoreApp;
+      case SessionCheck.adminLocked:
+        return SessionRole.adminLocked;
+      case SessionCheck.storeUnavailable:
+        return SessionRole.storeUnavailable;
       case SessionCheck.customer:
         break;
     }

@@ -13,7 +13,7 @@ import '../helpers/admin_nav_lookup.dart';
 import '../helpers/product_filters.dart';
 import '../widgets/admin_form_theme.dart';
 import '../widgets/admin_product_tile.dart';
-import '../widgets/admin_responsive_list.dart';
+import '../../widgets/admin_responsive_list.dart';
 import '../widgets/inventory_tile.dart';
 import '../widgets/product_catalog_tab.dart';
 import '../widgets/product_inventory_tab.dart';

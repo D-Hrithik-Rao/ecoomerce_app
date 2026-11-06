@@ -8,9 +8,9 @@ import 'package:flutter/material.dart';
 import '../bloc/admin_products_state.dart';
 import '../helpers/product_filters.dart';
 import 'admin_form_theme.dart';
-import 'admin_responsive_list.dart';
+import '../../widgets/admin_responsive_list.dart';
 import 'empty_products_actions.dart';
-import 'filter_controls.dart';
+import '../../widgets/filter_controls.dart';
 import 'inventory_tile.dart';
 
 /// Inventory tab: products sorted by stock (lowest first, untracked last)

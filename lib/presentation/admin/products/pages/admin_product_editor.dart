@@ -323,7 +323,7 @@ class _ProductFormState extends State<_ProductForm> {
               if (_cubit.needsSku) ...[
                 AdminNotice(
                   icon: Icons.info_outline_rounded,
-                  accent: palette.info,
+                  color: palette.info,
                   message: 'This product has no SKU yet. Add one to save your changes.',
                 ),
                 const SizedBox(height: 16),
@@ -331,7 +331,7 @@ class _ProductFormState extends State<_ProductForm> {
               if (draft.archived) ...[
                 AdminNotice(
                   icon: Icons.visibility_off_outlined,
-                  accent: palette.warning,
+                  color: palette.warning,
                   message: 'This product is archived: it is hidden from the store listings and search. '
                     'Turn off "Hidden from store" below to list it again.',
                 ),
@@ -553,7 +553,7 @@ class _ProductFormState extends State<_ProductForm> {
       if (state.categoriesError != null) {
         return AdminNotice(
           icon: Icons.error_outline_rounded,
-          accent: palette.danger,
+          color: palette.danger,
           message: 'Categories could not be loaded. ${state.categoriesError}',
           action: TextButton.icon(
             onPressed: _cubit.loadCategories,
@@ -565,7 +565,7 @@ class _ProductFormState extends State<_ProductForm> {
       var nav = maybeAdminNav(context);
       return AdminNotice(
         icon: Icons.category_outlined,
-        accent: error != null ? palette.danger : palette.warning,
+        color: error != null ? palette.danger : palette.warning,
         message: 'There are no categories yet. Customers browse the store by category, so every '
           'product needs one. Create a category in the Categories section first.',
         action: nav == null

@@ -8,7 +8,7 @@ import 'package:babli_fashion/presentation/admin/products/widgets/image_url_dial
 import 'package:babli_fashion/presentation/admin/widgets/admin_app_bar.dart';
 import 'package:babli_fashion/presentation/admin/widgets/admin_cards.dart';
 import 'package:babli_fashion/presentation/admin/widgets/admin_feedback.dart';
-import 'package:babli_fashion/presentation/home/widgets/promo_banners.dart';
+import 'package:babli_fashion/presentation/admin/widgets/admin_host.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -50,6 +50,9 @@ class _BannerEditorViewState extends State<_BannerEditorView> {
   late final TextEditingController _order = TextEditingController(text: '${_cubit.state.draft.order}');
 
   bool get _isNew => widget.banner == null;
+
+  /// The host app draws the preview exactly as its store shows banners.
+  final _preview = AdminHost.current.bannerPreview;
 
   @override
   void dispose() {
@@ -172,8 +175,10 @@ class _BannerEditorViewState extends State<_BannerEditorView> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    BannerCard(banner: state.preview, interactive: false),
-                    const SizedBox(height: 8),
+                    if (_preview != null) ...[
+                      _preview(context, state.preview),
+                      const SizedBox(height: 8),
+                    ],
                     AdminHint(
                       draft.title.trim().isEmpty
                         ? 'No title: the image fills the whole banner, so put any text in the image itself (1200 × 540 px works well).'

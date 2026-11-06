@@ -46,20 +46,21 @@ class AdminOrderSource {
   Future<OrderPriceAudit ?> fetchPriceAudit(String userId, String orderId) async {
     if (!AdminIds.isValid(userId) || !AdminIds.isValid(orderId)) return null;
     try {
-      var audits = _firebase.firestore.collection(AdminPriceAuditModel.collection);
+      var audits = _firebase.orderAudits;
+      var orderPath = _firebase.paths.orderPathOf(userId, orderId);
       var candidates = [orderId, AdminPriceAuditModel.fallbackId(userId: userId, orderId: orderId)];
       for (var id in candidates) {
         var doc = await audits.doc(id).get();
         var data = doc.data();
         if (!doc.exists || data == null) return null;
-        if (AdminPriceAuditModel.isFor(data, userId: userId, orderId: orderId)) {
+        if (AdminPriceAuditModel.isFor(data, userId: userId, orderId: orderId, expectedPath: orderPath)) {
           return AdminPriceAuditModel.fromMap(data);
         }
         // The document holds another order's check: try the fallback id.
       }
       return null;
     } catch (error) {
-      debugPrint('Admin: could not read the price check of Users/$userId/Orders/$orderId: $error');
+      debugPrint('Admin: could not read the price check of ${_firebase.paths.orderPathOf(userId, orderId)}: $error');
       return null;
     }
   }

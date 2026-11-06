@@ -1,6 +1,6 @@
 import 'package:babli_fashion/core/configs/theme/theme_extensions.dart';
 import 'package:babli_fashion/domain/auth/entity/account_status.dart';
-import 'package:babli_fashion/presentation/admin/orders/widgets/admin_notice.dart';
+import 'package:babli_fashion/presentation/admin/widgets/admin_notice.dart';
 import 'package:babli_fashion/presentation/admin/widgets/admin_cards.dart';
 import 'package:babli_fashion/presentation/admin/widgets/status_chips.dart';
 import 'package:flutter/material.dart';

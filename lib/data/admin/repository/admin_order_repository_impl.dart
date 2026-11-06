@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dartz/dartz.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:babli_fashion/core/firestore/firestore_paths.dart';
 import 'package:babli_fashion/data/order/models/order_status.dart';
 import 'package:babli_fashion/domain/admin/entities/admin_order.dart';
 import 'package:babli_fashion/domain/admin/entities/admin_user.dart';
@@ -26,7 +27,8 @@ class AdminOrderRepositoryImpl extends AdminOrderRepository {
   AdminOrderRepositoryImpl({
     FirebaseFirestore ? firestore,
     FirebaseAuth ? auth,
-  }) : this._(AdminFirebase(firestore: firestore, auth: auth));
+    FirestorePaths ? paths,
+  }) : this._(AdminFirebase(firestore: firestore, auth: auth, paths: paths));
 
   AdminOrderRepositoryImpl._(AdminFirebase firebase)
     : _firebase = firebase,

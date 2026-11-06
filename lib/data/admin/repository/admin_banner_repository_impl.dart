@@ -3,6 +3,7 @@ import 'package:dartz/dartz.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart';
+import 'package:babli_fashion/core/firestore/firestore_paths.dart';
 import 'package:babli_fashion/data/banner/models/banner_model.dart';
 import 'package:babli_fashion/domain/admin/entities/banner_draft.dart';
 import 'package:babli_fashion/domain/admin/repository/admin_repositories.dart';
@@ -10,7 +11,6 @@ import 'package:babli_fashion/domain/banner/entity/banner.dart';
 
 import '../helpers/admin_errors.dart';
 import '../helpers/admin_ids.dart';
-import '../helpers/admin_storage.dart';
 import '../source/admin_firebase.dart';
 import '../source/admin_image_uploader.dart';
 import '../source/cloudinary_uploader.dart';
@@ -27,7 +27,8 @@ class AdminBannerRepositoryImpl extends AdminBannerRepository {
     FirebaseAuth ? auth,
     FirebaseStorage ? storage,
     CloudinaryUploader imageHost = const CloudinaryUploader.fromConfig(),
-  }) : _firebase = AdminFirebase(firestore: firestore, auth: auth, storage: storage),
+    FirestorePaths ? paths,
+  }) : _firebase = AdminFirebase(firestore: firestore, auth: auth, storage: storage, paths: paths),
        _imageHost = imageHost;
 
   @override
@@ -111,7 +112,7 @@ class AdminBannerRepositoryImpl extends AdminBannerRepository {
     required String fileName,
   }) {
     return AdminImageUploader(_firebase, _imageHost).upload(
-      folder: AdminStorage.bannerImagePrefix,
+      folder: _firebase.paths.bannerImagesFolder,
       bytes: bytes,
       fileName: fileName,
     );

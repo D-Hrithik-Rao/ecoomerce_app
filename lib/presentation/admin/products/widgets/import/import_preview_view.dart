@@ -65,7 +65,7 @@ class ImportPreviewView extends StatelessWidget {
         const SizedBox(height: 12),
         AdminNotice(
           icon: Icons.error_outline_rounded,
-          accent: palette.danger,
+          color: palette.danger,
           message: 'This file cannot be imported yet:\n'
             '${_bullets(fileErrors)}\n'
             'Fix the file, then choose it again.',
@@ -84,7 +84,7 @@ class ImportPreviewView extends StatelessWidget {
         const SizedBox(height: 12),
         AdminNotice(
           icon: Icons.warning_amber_rounded,
-          accent: palette.warning,
+          color: palette.warning,
           message: _withoutSkuMessage(withoutSku, creates),
         ),
       ],
@@ -92,7 +92,7 @@ class ImportPreviewView extends StatelessWidget {
         const SizedBox(height: 12),
         AdminNotice(
           icon: Icons.warning_amber_rounded,
-          accent: palette.warning,
+          color: palette.warning,
           message: _warningsMessage(warned, duplicates),
         ),
       ],

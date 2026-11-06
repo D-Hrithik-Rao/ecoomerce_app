@@ -9,9 +9,9 @@ import '../bloc/admin_products_state.dart';
 import '../helpers/product_filters.dart';
 import 'admin_form_theme.dart';
 import 'admin_product_tile.dart';
-import 'admin_responsive_list.dart';
+import '../../widgets/admin_responsive_list.dart';
 import 'empty_products_actions.dart';
-import 'filter_controls.dart';
+import '../../widgets/filter_controls.dart';
 
 /// Catalog tab: search, category/status/stock filters and product tiles.
 class ProductCatalogTab extends StatelessWidget {
@@ -86,7 +86,7 @@ class ProductCatalogTab extends StatelessWidget {
           if (state.categoriesError != null) ...[
             AdminNotice(
               icon: Icons.warning_amber_rounded,
-              accent: palette.warning,
+              color: palette.warning,
               message: 'Category names could not be loaded, so category ids are shown. ${state.categoriesError}',
             ),
             const SizedBox(height: 12),

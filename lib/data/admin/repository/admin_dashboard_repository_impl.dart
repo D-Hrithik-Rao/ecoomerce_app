@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dartz/dartz.dart';
 import 'package:babli_fashion/core/constants/admin_config.dart';
+import 'package:babli_fashion/core/firestore/firestore_paths.dart';
 import 'package:babli_fashion/domain/admin/entities/admin_order.dart';
 import 'package:babli_fashion/domain/admin/entities/dashboard_stats.dart';
 import 'package:babli_fashion/domain/admin/repository/admin_repositories.dart';
@@ -22,8 +23,8 @@ class AdminDashboardRepositoryImpl extends AdminDashboardRepository {
   final AdminFirebase _firebase;
   final AdminOrderSource _orders;
 
-  AdminDashboardRepositoryImpl({FirebaseFirestore ? firestore})
-    : this._(AdminFirebase(firestore: firestore));
+  AdminDashboardRepositoryImpl({FirebaseFirestore ? firestore, FirestorePaths ? paths})
+    : this._(AdminFirebase(firestore: firestore, paths: paths));
 
   AdminDashboardRepositoryImpl._(AdminFirebase firebase)
     : _firebase = firebase,

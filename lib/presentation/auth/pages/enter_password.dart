@@ -6,10 +6,9 @@ import 'package:babli_fashion/core/configs/theme/theme_extensions.dart';
 import 'package:babli_fashion/data/auth/models/user_signin_req.dart';
 import 'package:babli_fashion/domain/auth/entity/session_role.dart';
 import 'package:babli_fashion/domain/auth/usecases/signin_with_role.dart';
-import 'package:babli_fashion/presentation/admin/pages/admin_shell.dart';
 import 'package:babli_fashion/presentation/auth/pages/forgot_password.dart';
 import 'package:babli_fashion/presentation/auth/widgets/auth_header.dart';
-import 'package:babli_fashion/presentation/home/pages/home.dart';
+import 'package:babli_fashion/presentation/session/session_resolver.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -44,11 +43,8 @@ class EnterPasswordPage extends StatelessWidget {
               }
 
               if (state is ButtonSuccessState) {
-                if (state.data == SessionRole.admin) {
-                  AppNavigator.pushAndRemove(context, const AdminShell());
-                } else {
-                  AppNavigator.pushAndRemove(context, const HomePage());
-                }
+                var role = state.data is SessionRole ? state.data as SessionRole : SessionRole.customer;
+                const SessionResolver().afterSignIn(context, role);
               }
             },
             child: Column(

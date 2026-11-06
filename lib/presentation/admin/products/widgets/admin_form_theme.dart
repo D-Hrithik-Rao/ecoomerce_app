@@ -2,6 +2,8 @@ import 'package:babli_fashion/core/configs/theme/theme_extensions.dart';
 import 'package:flutter/material.dart';
 
 export 'package:babli_fashion/presentation/admin/widgets/admin_form_theme.dart';
+// AdminNotice lives in the shared admin widget kit.
+export 'package:babli_fashion/presentation/admin/widgets/admin_notice.dart';
 
 /// Background for dropdown menus: matches the popup menus of each theme.
 Color adminMenuColor(BuildContext context) {
@@ -80,56 +82,6 @@ class AdminHint extends StatelessWidget {
         const SizedBox(width: 6),
         Expanded(child: label),
       ],
-    );
-  }
-}
-
-/// Warning/info banner shown above lists (e.g. when category names could
-/// not be loaded).
-class AdminNotice extends StatelessWidget {
-  final String message;
-  final IconData icon;
-  final Color ? accent;
-  final Widget ? action;
-
-  const AdminNotice({
-    required this.message,
-    this.icon = Icons.info_outline_rounded,
-    this.accent,
-    this.action,
-    super.key
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    var palette = context.palette;
-    var color = accent ?? palette.info;
-    return Container(
-      padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: context.isDarkMode ? 0.18 : 0.10),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: color.withValues(alpha: 0.5)),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, size: 20, color: color),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(message, style: TextStyle(color: palette.textPrimary, fontSize: 13)),
-                if (action != null) ...[
-                  const SizedBox(height: 4),
-                  action!,
-                ],
-              ],
-            ),
-          ),
-        ],
-      ),
     );
   }
 }

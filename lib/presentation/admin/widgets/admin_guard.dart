@@ -1,12 +1,11 @@
-import 'package:babli_fashion/common/helper/navigator/app_navigator.dart';
 import 'package:babli_fashion/core/configs/theme/theme_extensions.dart';
+import 'package:babli_fashion/core/di/locator.dart';
 import 'package:babli_fashion/domain/auth/usecases/is_admin.dart';
-import 'package:babli_fashion/domain/auth/usecases/is_logged_in.dart';
 import 'package:babli_fashion/domain/auth/usecases/sign_out.dart';
-import 'package:babli_fashion/presentation/auth/pages/siginin.dart';
-import 'package:babli_fashion/presentation/home/pages/home.dart';
-import 'package:babli_fashion/service_locator.dart';
+import 'package:babli_fashion/presentation/session/blocked_state_view.dart';
 import 'package:flutter/material.dart';
+
+import 'admin_host.dart';
 
 /// Shows [child] only after re-verifying the `admin` custom claim with a fresh
 /// ID token. This is a UX gate: Firestore/Storage rules and the Cloud
@@ -41,67 +40,23 @@ class _AdminGuardState extends State<AdminGuard> {
         if (snapshot.data == true) {
           return widget.child;
         }
-        return const _AccessDenied();
-      },
-    );
-  }
-}
-
-class _AccessDenied extends StatelessWidget {
-  const _AccessDenied();
-
-  @override
-  Widget build(BuildContext context) {
-    var palette = context.palette;
-    return Scaffold(
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.lock_outline_rounded, size: 56, color: palette.textMuted),
-                const SizedBox(height: 16),
-                Text(
-                  'Admin access required',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: palette.textPrimary,
-                    fontSize: 22,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  'This account is not an administrator. If admin access was granted recently, sign out and sign in again.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: palette.textMuted),
-                ),
-                const SizedBox(height: 24),
-                FilledButton(
-                  onPressed: () async {
-                    if (await sl<IsLoggedInUseCase>().call()) {
-                      if (context.mounted) AppNavigator.pushAndRemove(context, const HomePage());
-                    } else {
-                      if (context.mounted) AppNavigator.pushAndRemove(context, SigninPage());
-                    }
-                  },
-                  child: const Text('Go to the store'),
-                ),
-                const SizedBox(height: 8),
-                TextButton(
-                  onPressed: () async {
-                    await sl<SignOutUseCase>().call();
-                    if (context.mounted) AppNavigator.pushAndRemove(context, SigninPage());
-                  },
-                  child: const Text('Sign in with another account'),
-                ),
-              ],
+        return BlockedStateView(
+          icon: Icons.lock_outline_rounded,
+          title: 'Admin access required',
+          message: 'This account is not an administrator. If admin access was granted recently, sign out and sign in again.',
+          actions: [
+            BlockedStateAction(
+              label: 'Go to the store',
+              onPressed: (context) async => AdminHost.current.leaveAdmin(context),
             ),
-          ),
-        ),
-      ),
+          ],
+          signOutLabel: 'Sign in with another account',
+          onSignOut: (context) async {
+            await sl<SignOutUseCase>().call();
+            if (context.mounted) AdminHost.current.signedOut(context);
+          },
+        );
+      },
     );
   }
 }

@@ -4,8 +4,8 @@ import 'package:babli_fashion/presentation/admin/bloc/admin_nav_cubit.dart';
 import 'package:babli_fashion/presentation/admin/helpers/admin_format.dart';
 import 'package:babli_fashion/presentation/admin/products/helpers/admin_nav_lookup.dart';
 import 'package:babli_fashion/presentation/admin/products/widgets/admin_form_theme.dart';
-import 'package:babli_fashion/presentation/admin/products/widgets/admin_responsive_list.dart';
-import 'package:babli_fashion/presentation/admin/products/widgets/filter_controls.dart';
+import 'package:babli_fashion/presentation/admin/widgets/admin_responsive_list.dart';
+import 'package:babli_fashion/presentation/admin/widgets/filter_controls.dart';
 import 'package:babli_fashion/presentation/admin/widgets/admin_app_bar.dart';
 import 'package:babli_fashion/presentation/admin/widgets/admin_feedback.dart';
 import 'package:babli_fashion/presentation/admin/widgets/admin_states.dart';
@@ -207,7 +207,7 @@ class _AdminCategoriesViewState extends State<_AdminCategoriesView> {
           if (state.countsError != null) ...[
             AdminNotice(
               icon: Icons.warning_amber_rounded,
-              accent: palette.warning,
+              color: palette.warning,
               message: 'Product counts could not be loaded. ${state.countsError}',
             ),
             const SizedBox(height: 12),

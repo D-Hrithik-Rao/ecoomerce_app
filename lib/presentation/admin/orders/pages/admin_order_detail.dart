@@ -14,7 +14,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../bloc/admin_order_detail_cubit.dart';
 import '../bloc/admin_order_detail_state.dart';
 import '../helpers/order_display.dart';
-import '../widgets/admin_notice.dart';
+import '../../widgets/admin_notice.dart';
 import '../widgets/admin_order_line_item.dart';
 import '../widgets/admin_order_timeline.dart';
 

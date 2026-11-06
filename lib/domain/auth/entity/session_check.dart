@@ -13,5 +13,15 @@ enum SessionCheck {
 
   /// The session is no longer valid: the user was deleted, their sessions
   /// were revoked, or nobody is signed in.
-  expired
+  expired,
+
+  /// A platform Super Admin (no tenant) signed in to a store app. Not
+  /// produced yet (multi-business stages).
+  superAdminInStoreApp,
+
+  /// An admin of a business the Super Admin has locked. Not produced yet.
+  adminLocked,
+
+  /// The store is locked for everyone (`lockMode: 'all'`). Not produced yet.
+  storeUnavailable,
 }

@@ -4,7 +4,7 @@ import 'package:babli_fashion/domain/admin/product_draft_validator.dart';
 import 'package:flutter/material.dart';
 
 import '../admin_form_theme.dart';
-import '../admin_network_image.dart';
+import '../../../widgets/admin_network_image.dart';
 
 const _tileSize = 92.0;
 

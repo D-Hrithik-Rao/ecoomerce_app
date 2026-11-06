@@ -1,8 +1,8 @@
 import 'package:babli_fashion/core/configs/theme/theme_extensions.dart';
 import 'package:babli_fashion/domain/banner/entity/banner.dart';
 import 'package:babli_fashion/presentation/admin/products/widgets/admin_form_theme.dart';
-import 'package:babli_fashion/presentation/admin/products/widgets/admin_network_image.dart';
-import 'package:babli_fashion/presentation/admin/products/widgets/admin_responsive_list.dart';
+import 'package:babli_fashion/presentation/admin/widgets/admin_network_image.dart';
+import 'package:babli_fashion/presentation/admin/widgets/admin_responsive_list.dart';
 import 'package:babli_fashion/presentation/admin/widgets/admin_app_bar.dart';
 import 'package:babli_fashion/presentation/admin/widgets/admin_feedback.dart';
 import 'package:babli_fashion/presentation/admin/widgets/admin_states.dart';

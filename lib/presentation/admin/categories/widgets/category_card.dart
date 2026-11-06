@@ -3,7 +3,7 @@ import 'package:babli_fashion/core/configs/theme/theme_extensions.dart';
 import 'package:babli_fashion/domain/category/entity/category.dart';
 import 'package:babli_fashion/presentation/admin/helpers/admin_format.dart';
 import 'package:babli_fashion/presentation/admin/products/widgets/admin_form_theme.dart';
-import 'package:babli_fashion/presentation/admin/products/widgets/admin_network_image.dart';
+import 'package:babli_fashion/presentation/admin/widgets/admin_network_image.dart';
 import 'package:babli_fashion/presentation/admin/widgets/status_chips.dart';
 import 'package:flutter/material.dart';
 

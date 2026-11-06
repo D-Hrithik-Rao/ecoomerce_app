@@ -1,5 +1,5 @@
 import 'package:babli_fashion/core/configs/theme/theme_extensions.dart';
-import 'package:babli_fashion/presentation/admin/orders/widgets/admin_notice.dart';
+import 'package:babli_fashion/presentation/admin/widgets/admin_notice.dart';
 import 'package:babli_fashion/presentation/admin/widgets/admin_cards.dart';
 import 'package:flutter/material.dart';
 

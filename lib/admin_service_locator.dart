@@ -9,7 +9,8 @@ import 'package:babli_fashion/domain/admin/repository/admin_repositories.dart';
 import 'package:babli_fashion/domain/admin/usecases/admin_usecases.dart';
 import 'package:babli_fashion/domain/admin/usecases/banner_usecases.dart';
 import 'package:babli_fashion/domain/admin/usecases/product_import_usecases.dart';
-import 'package:babli_fashion/service_locator.dart';
+import 'package:babli_fashion/core/di/locator.dart';
+import 'package:babli_fashion/di/core_registrar.dart';
 
 /// Admin dashboard dependencies. Every admin operation is also enforced by
 /// Firestore/Storage security rules and the Cloud Functions, so registering
@@ -18,11 +19,11 @@ void registerAdminDependencies() {
 
   // Repositories (lazy so nothing touches Firebase until first use)
 
-  sl.registerLazySingleton<AdminDashboardRepository>(() => AdminDashboardRepositoryImpl());
-  sl.registerLazySingleton<AdminUserRepository>(() => AdminUserRepositoryImpl());
-  sl.registerLazySingleton<AdminProductRepository>(() => AdminProductRepositoryImpl());
-  sl.registerLazySingleton<AdminOrderRepository>(() => AdminOrderRepositoryImpl());
-  sl.registerLazySingleton<AdminBannerRepository>(() => AdminBannerRepositoryImpl());
+  sl.registerLazySingleton<AdminDashboardRepository>(() => AdminDashboardRepositoryImpl(paths: registeredPaths()));
+  sl.registerLazySingleton<AdminUserRepository>(() => AdminUserRepositoryImpl(paths: registeredPaths()));
+  sl.registerLazySingleton<AdminProductRepository>(() => AdminProductRepositoryImpl(paths: registeredPaths()));
+  sl.registerLazySingleton<AdminOrderRepository>(() => AdminOrderRepositoryImpl(paths: registeredPaths()));
+  sl.registerLazySingleton<AdminBannerRepository>(() => AdminBannerRepositoryImpl(paths: registeredPaths()));
   sl.registerLazySingleton<ProductSpreadsheetCodec>(() => ExcelProductSpreadsheetCodec());
 
   // Usecases

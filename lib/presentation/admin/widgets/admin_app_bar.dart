@@ -1,14 +1,12 @@
-import 'package:babli_fashion/common/helper/navigator/app_navigator.dart';
 import 'package:babli_fashion/common/widgets/theme/theme_mode_selector.dart';
 import 'package:babli_fashion/core/configs/theme/app_theme.dart';
 import 'package:babli_fashion/core/configs/theme/theme_extensions.dart';
+import 'package:babli_fashion/core/di/locator.dart';
 import 'package:babli_fashion/domain/auth/usecases/sign_out.dart';
-import 'package:babli_fashion/presentation/auth/pages/siginin.dart';
-import 'package:babli_fashion/presentation/home/pages/home.dart';
-import 'package:babli_fashion/service_locator.dart';
 import 'package:flutter/material.dart';
 
 import 'admin_feedback.dart';
+import 'admin_host.dart';
 
 /// App bar for admin screens: page [actions], then the theme toggle and (on
 /// top-level sections) the account menu with "View store" and "Sign out".
@@ -64,20 +62,22 @@ class AdminAccountMenu extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    var canOpenStore = AdminHost.current.openStore != null;
     return PopupMenuButton<_AccountAction>(
       tooltip: 'Account',
       icon: const Icon(Icons.account_circle_outlined),
       onSelected: (action) => _onSelected(context, action),
-      itemBuilder: (context) => const [
-        PopupMenuItem(
-          value: _AccountAction.viewStore,
-          child: ListTile(
-            leading: Icon(Icons.storefront_outlined),
-            title: Text('View store'),
-            contentPadding: EdgeInsets.zero,
+      itemBuilder: (context) => [
+        if (canOpenStore)
+          const PopupMenuItem(
+            value: _AccountAction.viewStore,
+            child: ListTile(
+              leading: Icon(Icons.storefront_outlined),
+              title: Text('View store'),
+              contentPadding: EdgeInsets.zero,
+            ),
           ),
-        ),
-        PopupMenuItem(
+        const PopupMenuItem(
           value: _AccountAction.appearance,
           child: ListTile(
             leading: Icon(Icons.palette_outlined),
@@ -85,7 +85,7 @@ class AdminAccountMenu extends StatelessWidget {
             contentPadding: EdgeInsets.zero,
           ),
         ),
-        PopupMenuItem(
+        const PopupMenuItem(
           value: _AccountAction.signOut,
           child: ListTile(
             leading: Icon(Icons.logout_rounded),
@@ -100,7 +100,7 @@ class AdminAccountMenu extends StatelessWidget {
   Future<void> _onSelected(BuildContext context, _AccountAction action) async {
     switch (action) {
       case _AccountAction.viewStore:
-        AppNavigator.push(context, const HomePage());
+        AdminHost.current.openStore?.call(context);
         break;
       case _AccountAction.appearance:
         await showModalBottomSheet(
@@ -141,7 +141,7 @@ class AdminAccountMenu extends StatelessWidget {
         if (!context.mounted) return;
         result.fold(
           (error) => showAdminMessage(context, error.toString(), isError: true),
-          (_) => AppNavigator.pushAndRemove(context, SigninPage()),
+          (_) => AdminHost.current.signedOut(context),
         );
         break;
     }

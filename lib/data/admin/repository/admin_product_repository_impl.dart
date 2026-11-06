@@ -5,6 +5,7 @@ import 'package:dartz/dartz.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart';
+import 'package:babli_fashion/core/firestore/firestore_paths.dart';
 import 'package:babli_fashion/data/product/models/product.dart';
 import 'package:babli_fashion/domain/admin/bulk/product_import.dart';
 import 'package:babli_fashion/domain/admin/entities/product_draft.dart';
@@ -46,7 +47,8 @@ class AdminProductRepositoryImpl extends AdminProductRepository {
     FirebaseAuth ? auth,
     FirebaseStorage ? storage,
     CloudinaryUploader imageHost = const CloudinaryUploader.fromConfig(),
-  }) : _firebase = AdminFirebase(firestore: firestore, auth: auth, storage: storage),
+    FirestorePaths ? paths,
+  }) : _firebase = AdminFirebase(firestore: firestore, auth: auth, storage: storage, paths: paths),
        _imageHost = imageHost;
 
   // ------------------------------------------------------------- Products
@@ -147,7 +149,7 @@ class AdminProductRepositoryImpl extends AdminProductRepository {
   }) async {
     if (!AdminIds.isValid(productId)) return const Left(_productMissing);
     return _uploadImage(
-      folder: AdminStorage.productImagePrefix(productId),
+      folder: _firebase.paths.productImagesFolder(productId),
       bytes: bytes,
       fileName: fileName,
     );
@@ -229,7 +231,7 @@ class AdminProductRepositoryImpl extends AdminProductRepository {
       if (storedImage is String) images.add(storedImage);
 
       await ref.delete();
-      await _deleteImages(images, AdminStorage.categoryImagePrefix);
+      await _deleteImages(images, _firebase.paths.categoryImagesFolder);
       return snapshot.exists
         ? 'Category "${category.title}" was deleted.'
         : 'Category "${category.title}" was already deleted.';
@@ -242,7 +244,7 @@ class AdminProductRepositoryImpl extends AdminProductRepository {
     required String fileName,
   }) {
     return _uploadImage(
-      folder: AdminStorage.categoryImagePrefix,
+      folder: _firebase.paths.categoryImagesFolder,
       bytes: bytes,
       fileName: fileName,
     );

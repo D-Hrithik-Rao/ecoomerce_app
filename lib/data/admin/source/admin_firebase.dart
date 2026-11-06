@@ -1,3 +1,4 @@
+import 'package:babli_fashion/core/firestore/firestore_paths.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_storage/firebase_storage.dart';
@@ -12,28 +13,25 @@ import 'admin_functions_gateway.dart';
 /// registered in get_it, never touches Firebase.
 class AdminFirebase {
 
-  // The existing collections of the customer app.
-  static const usersCollection = 'Users';
-  static const ordersCollection = 'Orders';
-  static const productsCollection = 'Products';
-  static const categoriesCollection = 'Categories';
-  static const agesCollection = 'Ages';
-  static const bannersCollection = 'Banners';
-
   final FirebaseFirestore ? _firestore;
   final FirebaseAuth ? _auth;
   final FirebaseStorage ? _storage;
   AdminFunctionsGateway ? _functions;
+
+  /// Every collection path and image folder (today's legacy layout).
+  final FirestorePaths paths;
 
   AdminFirebase({
     FirebaseFirestore ? firestore,
     FirebaseAuth ? auth,
     FirebaseStorage ? storage,
     AdminFunctionsGateway ? functions,
+    FirestorePaths ? paths,
   }) : _firestore = firestore,
        _auth = auth,
        _storage = storage,
-       _functions = functions;
+       _functions = functions,
+       paths = paths ?? const FirestorePaths.fromEnvironment();
 
   FirebaseFirestore get firestore => _firestore ?? FirebaseFirestore.instance;
 
@@ -43,21 +41,24 @@ class AdminFirebase {
 
   AdminFunctionsGateway get functions => _functions ??= FirebaseAdminFunctionsGateway();
 
-  CollectionReference<Map<String, dynamic>> get users => firestore.collection(usersCollection);
+  CollectionReference<Map<String, dynamic>> get users => firestore.collection(paths.users);
 
-  CollectionReference<Map<String, dynamic>> get products => firestore.collection(productsCollection);
+  CollectionReference<Map<String, dynamic>> get products => firestore.collection(paths.products);
 
-  CollectionReference<Map<String, dynamic>> get categories => firestore.collection(categoriesCollection);
+  CollectionReference<Map<String, dynamic>> get categories => firestore.collection(paths.categories);
 
-  CollectionReference<Map<String, dynamic>> get ages => firestore.collection(agesCollection);
+  CollectionReference<Map<String, dynamic>> get ages => firestore.collection(paths.ages);
 
-  CollectionReference<Map<String, dynamic>> get banners => firestore.collection(bannersCollection);
+  CollectionReference<Map<String, dynamic>> get banners => firestore.collection(paths.banners);
 
-  /// Every `Orders` collection (collection group; admin-only in the rules).
-  Query<Map<String, dynamic>> get allOrders => firestore.collectionGroup(ordersCollection);
+  /// Price checks of the onOrderCreated function (admin-readable only).
+  CollectionReference<Map<String, dynamic>> get orderAudits => firestore.collection(paths.orderAudits);
+
+  /// Every customer's orders (collection group; admin-only in the rules).
+  Query<Map<String, dynamic>> get allOrders => firestore.collectionGroup(paths.ordersGroup);
 
   CollectionReference<Map<String, dynamic>> ordersOf(String userId) {
-    return users.doc(userId).collection(ordersCollection);
+    return firestore.collection(paths.userOrders(userId));
   }
 
   /// Uid of the signed-in admin, or null when signed out.

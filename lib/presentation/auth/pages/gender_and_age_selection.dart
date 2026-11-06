@@ -1,7 +1,6 @@
 import 'package:babli_fashion/common/bloc/button/button_state.dart';
 import 'package:babli_fashion/common/bloc/button/button_state_cubit.dart';
 import 'package:babli_fashion/common/helper/bottomsheet/app_bottomsheet.dart';
-import 'package:babli_fashion/common/helper/navigator/app_navigator.dart';
 import 'package:babli_fashion/core/configs/theme/theme_extensions.dart';
 import 'package:babli_fashion/data/auth/models/user_creation_req.dart';
 import 'package:babli_fashion/domain/auth/usecases/siginup.dart';
@@ -10,7 +9,7 @@ import 'package:babli_fashion/presentation/auth/bloc/ages_display_cubit.dart';
 import 'package:babli_fashion/presentation/auth/bloc/gender_selection_cubit.dart';
 import 'package:babli_fashion/presentation/auth/widgets/ages.dart';
 import 'package:babli_fashion/presentation/auth/widgets/auth_header.dart';
-import 'package:babli_fashion/presentation/home/pages/home.dart';
+import 'package:babli_fashion/presentation/session/session_resolver.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
@@ -41,10 +40,9 @@ class GenderAndAgeSelectionPage extends StatelessWidget {
                 var snackbar = SnackBar(content: Text(state.errorMessage),behavior: SnackBarBehavior.floating,);
                 ScaffoldMessenger.of(context).showSnackBar(snackbar);
               }
-              // The account is created and signed in at this point; new
-              // accounts are always customers.
+              // The account is created and signed in at this point.
               if (state is ButtonSuccessState) {
-                AppNavigator.pushAndRemove(context, const HomePage());
+                const SessionResolver().afterSignUp(context);
               }
             },
             child: Column(
