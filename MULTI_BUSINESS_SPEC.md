@@ -82,6 +82,55 @@ The exceptions are tool-only documents (`PlatformAdmins`, `Tenants`).
 7. `functions/` path upkeep (optional)
 8. Final verification
 
+## 0.1 Contracts enforced by the committed rules (Stage 2): client code MUST match these exactly
+
+**Stamps**
+- Business, Public/profile, Settings/store, Integrations, AmcPeriods, PlatformSettings/* and IntegrationCatalog writes need `updatedAt: serverTimestamp()` and `updatedBy: <own uid>`.
+- New records need `createdAt` and `createdBy` the same way.
+
+**Order create: exactly 14 keys**
+- Today's 5 keys.
+- `userId` (own uid), `businessId` (the path's bid), `paymentMethod: 'cod'`, `shippingFee` (0–100000), `codCharge` (0–100000).
+- `code` = the first 8 characters of the order id in upper case.
+- `status: 'placed'`.
+- `orderStatus` = `OrderStageFlow.initialTimeline()`: the 4 steps with their exact titles, only the first done, device Timestamps.
+- `createdAt: serverTimestamp()`.
+- Create the id first with `doc()` on the collection, then call `set`.
+- Shoppers list orders with `where('userId','==',uid)`. Admins list `Businesses/{bid}/Orders` directly. Collection-group queries are denied for everyone.
+
+**Key activation: one batch**
+1. Update `AdminKeys/{hash}` with `{status:'used', usedBy, usedAt: serverTimestamp(), proof: normalisedKey}`.
+2. Update `Users/{uid}` with `{role:'admin'}`.
+3. Set `Admins/{uid}` to `{uid, email (= token email), name, keyId, activatedAt: serverTimestamp(), status:'active'}`.
+4. Optionally add an AuditLog entry.
+
+Key details:
+- Doc id = **lower-case** sha256 hex of the normalised key (upper case, no dashes or spaces).
+- Signed-in tenant users may `get` a key doc by its hash, to explain "used" or "expired". Only the Super Admin may list keys.
+- A Super Admin can't activate a key in the project pool.
+
+**Admin removal (Super Admin): one batch**
+- Update `Users/{uid}` with `{role:''}`.
+- Update `Admins/{uid}` with `{status:'removed', removedAt: serverTimestamp(), removedBy}`.
+
+**Lock**
+- Any business create, or any change to `status`/`lockMode`, must write `Public/profile` in the same batch with the same `status`/`lockMode`.
+- All admin writes need the business to be active. Audit entries are still allowed while it's locked.
+
+**Tenant id `''`** is allowed only when `Tenants/_default.businessId == bid`.
+
+**Audit entry:** `{action, actorUid, actorRole ('admin'|'superAdmin'), businessId?, target {type, id}, details (map ≤30 keys), createdAt: serverTimestamp()}`. Append-only.
+
+**Integrations:** `status` must equal `enabled ? 'on' : 'off'`.
+
+**Receipts**
+- `receiptNo` = `AMC/{fy}/NNNN`, written in the same transaction that moves `PlatformCounters/receipt_{fy}.next` from N to N+1.
+- For a new financial year, create the counter with `next: 2` and use receipt `0001`.
+
+**Access rules**
+- Cart and Favorites are readable by their shopper only. Claims are ignored: being an admin means `role=='admin'` in the business tenant.
+- Any signed-in user can read their own `PlatformAdmins/{uid}`.
+
 ## 1. Product rules (from the owner)
 
 - **R1.** Each business gets its own branded store app (same codebase, built per business).
