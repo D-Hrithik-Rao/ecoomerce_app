@@ -4,6 +4,84 @@ This is the **single source of truth** for the v1 build described in `MULTI_BUSI
 - Every agent and developer must follow these names, paths, fields and payloads exactly.
 - If something here is wrong or missing, record it in the "Spec questions" section of your hand-over. Do not silently invent a different shape.
 
+## 0. FREE-PLAN (SPARK) MODE: overrides the sections below wherever they conflict (decided 2026-11-06)
+
+The owner has no Blaze budget. **v1 must run entirely on the Spark plan.** One Super Admin manages all clients. A project moves to Blaze later only if a client with enough data and budget needs it.
+
+**What Spark rules out**
+- No Cloud Functions are deployed.
+- No Cloud Scheduler, Secret Manager, TTL policies or Firebase Storage.
+- Keep `functions/` compiling, with its tests green and paths updated (low priority), but **nothing in v1 may depend on it**.
+- Flutter has a `FUNCTIONS_ENABLED` define (default `false`). Features that need functions are hidden or show "Available after upgrade".
+
+**Rules do the enforcing.** Every write that §3 assigns to "Fn" becomes a client write by the authorised actor, validated by `firestore.rules`:
+- field whitelist and types
+- `actorUid == request.auth.uid`
+- timestamps equal to `request.time`
+
+The exceptions are tool-only documents (`PlatformAdmins`, `Tenants`).
+
+**Local tools for privileged jobs.** `tool/admin` uses the Admin SDK on the Super Admin's PC to:
+- create the Super Admin (`PlatformAdmins/{uid}`)
+- create a business tenant, or the Super Admin creates it in the Google Cloud console and pastes the `tenantId` into the Super Admin app
+- migrate Babli
+
+**Roles come from documents; no custom claims are needed.**
+- `isAdmin(bid)` = `inTenant(bid)` && `Businesses/{bid}/Users/{uid}.role == 'admin'`.
+- `isSuperAdmin()` = no tenant && `PlatformAdmins/{uid}.active == true`.
+- Drop the claim conditions from the §4 helpers.
+- The apps decide roles from the same documents.
+- Old `admin:true` claims are simply ignored.
+
+**Tenants**
+- Babli uses the project pool (`tenantId ''`).
+- Spark allows 2 more tenants, so **at most 3 businesses with separate accounts** until Blaze.
+- The Super Admin app warns when a business has no tenantId and the `''` slot is taken.
+- `Tenants/_default` (written by the tool, create-once) reserves the `''` slot for `babli`.
+
+**Admin key activation is enforced by rules.**
+- The Super Admin app generates the key, computes `sha256` hex of the normalised key in Dart, and writes `Businesses/{bid}/AdminKeys/{hashHex}` (the doc id is the hash). The key is shown once and never stored in plain text by the Super Admin.
+- Activation is **one batched write** by the signed-in user, who must be in the business tenant and have their own `Users` profile:
+  1. **Update `AdminKeys/{hashHex}`:** `status` `unused`→`used`, `usedBy = uid`, `usedAt = request.time`, `proof = normalisedKey`. Rules check `hashing.sha256(proof).toHexString() == keyId` (verify the exact function names and case in the emulator), not expired, and `boundEmail` empty or equal to the lower-cased token email.
+  2. **Update the user's own `Users` doc** `role` → `'admin'`, allowed only if `getAfter(AdminKeys/{hash})` shows it used by this uid.
+  3. **Create `Admins/{uid}`.**
+  4. **Write an `AuditLog` entry.**
+- 80-bit keys make guessing infeasible, so no rate limit is needed.
+
+**Removing an admin.** The Super Admin sets the user's `role` to `''` and `Admins/{uid}.status = 'removed'`. The rules allow the Super Admin to change only those fields, and only for a user who has an `Admins` doc. The change takes effect immediately.
+
+**Orders**
+- At create, the client also writes:
+  - `code` (must equal the existing `expectedOrderCode(orderId)`)
+  - `status: 'placed'`
+  - the initial `orderStatus` timeline
+  - `createdAt == request.time`
+- Rules validate all of these. There is no price audit in v1.
+
+**AMC**
+- The Super Admin app writes `AmcPeriods`, `AmcPayments`, the receipt counter (a transaction on `PlatformCounters`), and the `amc` summary on the business doc.
+- Reminders are **computed in the apps**: expiring and expired lists on the Super Admin dashboard, and the banner in the admin app. A Super Admin "Send reminder" button opens email or WhatsApp with pre-filled text (`url_launcher`).
+- **Payment link:** the Super Admin creates it in the Razorpay dashboard and pastes the URL into the period (`paymentLinkUrl`). The admin sees "Pay now", and the Super Admin marks it paid by hand.
+- No `MailQueue`, `Reminders`, `WebhookEvents`, `PlatformStats` or `Stats` docs in v1. The Super Admin sees no shopper or order totals.
+
+**Shopper accounts.** Admins set `accountStatus` (`active`, `restricted`, `disabled`) through the rules, as the existing fallback already does. Disabling or deleting at the Auth level needs `FUNCTIONS_ENABLED`.
+
+**Audit.** Client-written, append-only `AuditLog` and `PlatformAuditLog` entries, validated by the rules (no update or delete).
+
+**Images.** Cloudinary only, in folder `businesses/{bid}/…`. `storage.rules` is updated but unused on Spark.
+
+**Allowed new Flutter packages:** `go_router` (Super Admin app), `url_launcher`, `crypto`.
+
+**Revised stages (one agent at a time; start only when the owner says "start")**
+1. Flutter groundwork
+2. `firestore.rules` and rules tests (Spark mode, full v1 schema)
+3. Flutter data moved to business paths: roles from documents, order stamping
+4. Tools: Super Admin, tenant, Babli migration, seed
+5. Store app: key activation, locked and unavailable screens, branding and copyright, Settings (Store, COD), COD checkout, AMC banner and page
+6. Super Admin app and the per-business build script
+7. `functions/` path upkeep (optional)
+8. Final verification
+
 ## 1. Product rules (from the owner)
 
 - **R1.** Each business gets its own branded store app (same codebase, built per business).
