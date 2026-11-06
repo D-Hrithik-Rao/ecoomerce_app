@@ -4,7 +4,14 @@
 // starts with "demo-" (the Firebase CLI never contacts a real project for
 // demo- ids). Payload builders mirror the Flutter models' toMap() exactly; the
 // Dart source each one copies is named next to it.
+//
+// Two businesses are seeded (MULTI_BUSINESS_SPEC.md 3):
+//   babli  tenantId ''         (project pool, migrated legacy store)
+//   acme   tenantId 'acme-t1'  (its own Identity Platform tenant)
+// Tenant users are mocked with a token whose firebase.tenant is set:
+//   authenticatedContext(uid, { firebase: { sign_in_provider: 'password', tenant: 'acme-t1' } })
 
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -44,43 +51,104 @@ export function readRules(file) {
   return readFileSync(path.join(ROOT, file), 'utf8');
 }
 
-/**
- * Loads the project's rules files into the running emulators.
- * `storageRules` replaces the storage.rules text (used to test the optional
- * hardened variant).
- */
-export async function createTestEnv({ firestore = false, storage = false, storageRules } = {}) {
+/** Loads the project's rules files into the running emulators. */
+export async function createTestEnv({ firestore = false, storage = false } = {}) {
   const config = { projectId: PROJECT_ID };
   if (firestore) config.firestore = { rules: readRules('firestore.rules'), ...FIRESTORE_EMULATOR };
-  if (storage) config.storage = { rules: storageRules ?? readRules('storage.rules'), ...STORAGE_EMULATOR };
+  if (storage) config.storage = { rules: readRules('storage.rules'), ...STORAGE_EMULATOR };
   return initializeTestEnvironment(config);
 }
+
+// ---------------------------------------------------------------------------
+// Businesses, tenants and paths
+// ---------------------------------------------------------------------------
+
+export const BIZ = { babli: 'babli', acme: 'acme' };
+export const TENANT = { babli: '', acme: 'acme-t1', wrong: 'evil-t9' };
+
+/** Path inside a business, e.g. bp('acme', 'Products/p1'). */
+export const bp = (bid, rel) => `Businesses/${bid}/${rel}`;
+/** Path inside Babli (the business the rebased single-store tests use). */
+export const B = (rel) => bp(BIZ.babli, rel);
 
 // ---------------------------------------------------------------------------
 // Actors
 // ---------------------------------------------------------------------------
 
 export const UID = {
-  alice: 'alice',         // active customer (no accountStatus field = active)
-  bob: 'bob',             // another active customer
+  alice: 'alice',         // active Babli shopper (no accountStatus field = active)
+  bob: 'bob',             // another active Babli shopper
   rita: 'rita',           // accountStatus: 'restricted'
   dave: 'dave',           // accountStatus: 'disabled'
-  zed: 'zed',             // 'deleted' tombstone written by deleteUserAccount
+  zed: 'zed',             // 'deleted' tombstone written by server code
   nora: 'nora',           // signed in, but no Users document at all
   legacy: 'legacy',       // profile written before the rules existed (null gender/age)
-  admin: 'admin1',        // claim admin:true + Users/admin1.role == 'admin'
-  admin2: 'admin2',       // a second admin
-  claimOnly: 'claimonly', // claim admin:true but no role mirror (e.g. revoked)
-  roleOnly: 'roleonly',   // role mirror but no claim
+  admin: 'admin1',        // Babli admin: Users/admin1.role == 'admin' (no claim needed)
+  admin2: 'admin2',       // a second Babli admin
+  claimOnly: 'claimonly', // old claim admin:true but no role (claims are ignored)
+  roleOnly: 'roleonly',   // role 'admin' without any claim: an admin in Spark mode
+  newbie: 'newbie',       // Babli shopper with a profile who activates a key
+  carol: 'carol',         // acme shopper (tenant acme-t1)
+  acmeAdmin: 'acmeadmin', // acme admin (tenant acme-t1)
+  acmeNewbie: 'acmenewbie', // acme shopper who activates an acme key
+  sa: 'sa1',              // Super Admin (project pool, PlatformAdmins/sa1.active)
+  saInactive: 'sa0',      // PlatformAdmins/sa0.active == false
+  oldClaim: 'oldclaim',   // legacy admin: claim admin:true + root Users/oldclaim.role, nothing in a business
 };
 
 export const ADMIN_CLAIMS = { admin: true };
 
+/**
+ * Token fields for authenticatedContext(uid, token). `tenant` sets
+ * firebase.tenant like an Identity Platform tenant user's ID token.
+ */
+export function tokenFor(uid, { tenant = '', claims = {}, email = `${uid}@example.com` } = {}) {
+  const token = { ...claims };
+  if (email !== null) token.email = email;
+  if (tenant) token.firebase = { sign_in_provider: 'password', tenant };
+  return token;
+}
+
 // ---------------------------------------------------------------------------
-// Payloads written by the CUSTOMER app
+// Licence keys (AdminKeys/{sha256 hex of the normalised key})
 // ---------------------------------------------------------------------------
 
-/** AuthFirebaseServiceImpl.signup(): Users/{uid}. */
+/** generateAdminKey's normalize(): upper case, no dashes or spaces. */
+export const normaliseKey = (key) => key.toUpperCase().replace(/[-\s]/g, '');
+/** Lower-case hex, as Dart's sha256.convert(utf8.encode(key)).toString() prints it. */
+export const keyHash = (key) => createHash('sha256').update(normaliseKey(key), 'utf8').digest('hex');
+
+export const KEYS = {
+  valid: 'BBL7-K9Q2-MXD4-TPRA',     // unused, not expired, no bound email
+  bound: 'BBL2-NEWB-IEEM-AIL5',     // bound to newbie@example.com
+  used: 'BBL3-USED-ALRE-ADY7',      // used by admin2
+  expired: 'BBL4-EXPI-REDK-EY99',   // expiresAt in the past
+  revoked: 'BBL5-REVO-KEDK-EY22',   // revoked by the Super Admin
+  acme: 'ACM7-K9Q2-MXD4-TPRA',      // unused acme key
+};
+
+export const FUTURE = Timestamp.fromDate(new Date(Date.now() + 30 * 24 * 3600 * 1000));
+export const PAST = Timestamp.fromDate(new Date(Date.now() - 24 * 3600 * 1000));
+
+function adminKeyDoc(key, overrides = {}) {
+  return {
+    keyHash: keyHash(key),
+    last4: normaliseKey(key).slice(-4),
+    label: 'Owner',
+    boundEmail: '',
+    status: 'unused',
+    expiresAt: FUTURE,
+    createdAt: Timestamp.fromDate(new Date('2026-11-01T10:00:00Z')),
+    createdBy: UID.sa,
+    ...overrides,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Payloads written by the SHOPPER app
+// ---------------------------------------------------------------------------
+
+/** AuthFirebaseServiceImpl.signup(): Businesses/{bid}/Users/{uid}. */
 export function signupDoc(uid, overrides = {}) {
   return {
     firstName: 'Test',
@@ -187,8 +255,8 @@ export function orderLine(i = 1, overrides = {}) {
   };
 }
 
-/** OrderRegistrationReq.toMap(): exactly 5 keys. */
-export function newOrder(lines = [orderLine(1), orderLine(2)], overrides = {}) {
+/** Today's OrderRegistrationReq.toMap(): exactly 5 keys (migrated orders have only these). */
+export function orderFields(lines = [orderLine(1), orderLine(2)], overrides = {}) {
   return {
     products: lines,
     createdDate: '2026-10-20 12:40:00.000123',
@@ -199,11 +267,37 @@ export function newOrder(lines = [orderLine(1), orderLine(2)], overrides = {}) {
   };
 }
 
+/** OrderStageFlow.initialTimeline(): 4 steps, only "Order Placed" done. */
+export function initialTimeline(createdAt = Timestamp.now()) {
+  return FLOW.map((stage, i) => ({ title: STAGE_TITLES[stage], done: i === 0, createdDate: createdAt }));
+}
+
+/**
+ * The order a shopper creates at checkout in Spark mode (14 keys): today's 5
+ * keys, the 5 business keys, and the fields the client stamps itself
+ * (code, status, orderStatus, createdAt).
+ */
+export function newOrder(orderId, uid, { bid = BIZ.babli, lines, ...overrides } = {}) {
+  return {
+    ...orderFields(lines),
+    userId: uid,
+    businessId: bid,
+    paymentMethod: 'cod',
+    shippingFee: 99,
+    codCharge: 0,
+    code: codeFromOrderId(orderId),
+    status: 'placed',
+    orderStatus: initialTimeline(),
+    createdAt: serverTimestamp(),
+    ...overrides,
+  };
+}
+
 // ---------------------------------------------------------------------------
-// Payloads written by the ADMIN dashboard
+// Payloads written by the ADMIN dashboard and the Super Admin app
 // ---------------------------------------------------------------------------
 
-/** Every admin write carries these two fields. */
+/** Every admin / Super Admin write carries these two fields. */
 export function stamp(adminUid = UID.admin) {
   return { updatedAt: serverTimestamp(), updatedBy: adminUid };
 }
@@ -258,24 +352,98 @@ export function codeFromOrderId(orderId) {
   return orderId.substring(0, Math.min(8, orderId.length)).toUpperCase();
 }
 
+/** Audit entry (AuditLog / PlatformAuditLog), createdAt = server time. */
+export function auditEntry(actorUid, actorRole, overrides = {}) {
+  return {
+    action: 'test.action',
+    actorUid,
+    actorRole,
+    target: { type: 'business', id: BIZ.babli },
+    details: { note: 'test' },
+    createdAt: serverTimestamp(),
+    ...overrides,
+  };
+}
+
+/** Businesses/{bid} as the Super Admin app writes it. */
+export function businessDoc(bid, tenantId, overrides = {}) {
+  return {
+    businessId: bid,
+    name: bid === BIZ.babli ? 'Babli Fashions' : `Business ${bid}`,
+    legalName: '',
+    gstin: '',
+    contact: { name: 'Owner', email: `owner@${bid}.example`, phone: '+91 99999 00000' },
+    address: { line1: '1 Main Road', line2: '', city: 'Pune', state: 'Maharashtra', stateCode: '27', pin: '411001' },
+    branding: { logoUrl: '', primaryColor: '#AA3366' },
+    tenantId,
+    appIds: { android: `com.example.${bid}` },
+    status: 'active',
+    lockMode: '',
+    lockReason: '',
+    amc: { currentPeriodId: 'p2026', endDate: '2027-03-31', paymentStatus: 'paid', state: 'ok' },
+    createdAt: Timestamp.fromDate(new Date('2026-11-01T10:00:00Z')),
+    createdBy: UID.sa,
+    updatedAt: Timestamp.fromDate(new Date('2026-11-01T10:00:00Z')),
+    updatedBy: UID.sa,
+    ...overrides,
+  };
+}
+
+/** Businesses/{bid}/Public/profile. */
+export function publicProfile(bid, overrides = {}) {
+  return {
+    name: bid === BIZ.babli ? 'Babli Fashions' : `Business ${bid}`,
+    logoUrl: '',
+    primaryColor: '#AA3366',
+    status: 'active',
+    lockMode: '',
+    supportEmail: `help@${bid}.example`,
+    supportPhone: '',
+    updatedAt: Timestamp.fromDate(new Date('2026-11-01T10:00:00Z')),
+    updatedBy: UID.sa,
+    ...overrides,
+  };
+}
+
+/** Businesses/{bid}/Integrations/cod. */
+export function codIntegration(overrides = {}) {
+  return {
+    providerId: 'cod',
+    allowed: true,
+    keysManagedBy: 'admin',
+    enabled: true,
+    settings: { extraCharge: 0, maxOrderValue: null },
+    status: 'on',
+    updatedAt: Timestamp.fromDate(new Date('2026-11-01T10:00:00Z')),
+    updatedBy: UID.admin,
+    ...overrides,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Seed data (written with security rules disabled before every test)
 // ---------------------------------------------------------------------------
 
 // Order ids look like Firestore auto-ids (20 characters), as `.add()` creates.
 export const ORDER = {
-  placed: 'aB3dE5gH7jK9mN1pQ3sT',     // app-created: no status / code / orderStatus
+  placed: 'aB3dE5gH7jK9mN1pQ3sT',     // migrated legacy order: no status / code / orderStatus
   confirmed: 'Cf0nF1rMeD2xY3zW4vU5',
   shipped: 'sH1pPeD3dK4lM5nB6vC7',
   delivered: 'dE1iVeR2eD3qW4eR5tY6',
   cancelled: 'cA1nCeL2lE3dZ4xC5vB6',
   shortId: 'abc12',                   // id shorter than 8 characters
   bob: 'bO1bOrD2eR3pL4aC5eD6',
+  carol: 'cA1rOlOrD3eR4aC5mE6x',      // acme order of carol
 };
+
+/** An order as migrated from Users/{uid}/Orders: the old 5 keys + userId + businessId. */
+function migratedOrder(uid, bid = BIZ.babli) {
+  return { ...orderFields(), userId: uid, businessId: bid };
+}
 
 function stagedOrder(orderId, status, reached) {
   return {
-    ...newOrder(),
+    ...migratedOrder(UID.alice),
     status,
     code: codeFromOrderId(orderId),
     orderStatus: timelineFor(status, { reached }),
@@ -291,60 +459,140 @@ export function seededProduct(productId, overrides = {}) {
   return { ...legacy, price: 999, discountedPrice: 699, ...overrides };
 }
 
+const T0 = Timestamp.fromDate(new Date('2026-11-01T10:00:00Z'));
+
 export async function seed(testEnv) {
   await testEnv.withSecurityRulesDisabled(async (context) => {
     const db = context.firestore();
     const batch = writeBatch(db);
     const set = (p, data) => batch.set(doc(db, p), data);
 
-    set(`Users/${UID.alice}`, signupDoc(UID.alice));
-    set(`Users/${UID.bob}`, signupDoc(UID.bob, { gender: 2, age: '25-34' }));
-    set(`Users/${UID.rita}`, { ...signupDoc(UID.rita), accountStatus: 'restricted' });
-    set(`Users/${UID.dave}`, { ...signupDoc(UID.dave), accountStatus: 'disabled' });
-    set(`Users/${UID.zed}`, { userId: UID.zed, accountStatus: 'deleted', deletedAt: Timestamp.now() });
-    set(`Users/${UID.legacy}`, { ...signupDoc(UID.legacy), gender: null, age: null });
-    set(`Users/${UID.admin}`, { ...signupDoc(UID.admin), role: 'admin' });
-    set(`Users/${UID.admin2}`, { ...signupDoc(UID.admin2), role: 'admin' });
-    set(`Users/${UID.claimOnly}`, signupDoc(UID.claimOnly));
-    set(`Users/${UID.roleOnly}`, { ...signupDoc(UID.roleOnly), role: 'admin' });
-
+    // ---------------------------------------------------------- platform
+    set(`PlatformAdmins/${UID.sa}`, { active: true, email: `${UID.sa}@example.com`, createdAt: T0, createdBy: 'tool' });
+    set(`PlatformAdmins/${UID.saInactive}`, { active: false, email: `${UID.saInactive}@example.com`, createdAt: T0, createdBy: 'tool' });
+    set('PlatformSettings/branding', {
+      platformName: 'Your Platform', logoUrl: '', copyrightText: '© 2026 Your Platform. All rights reserved.',
+      poweredByText: 'Powered by Your Platform', supportEmail: 'support@platform.example', supportPhone: '',
+      termsUrl: '', privacyUrl: '', updatedAt: T0, updatedBy: UID.sa,
+    });
+    set('PlatformSettings/defaults', {
+      reminderDaysBefore: [30, 15, 7, 1, 0], reminderRepeatAfterDays: 7, keyExpiryDays: 30,
+      defaultShippingFee: 99, updatedAt: T0, updatedBy: UID.sa,
+    });
+    set('IntegrationCatalog/cod', { name: 'Cash on Delivery', category: 'payment', status: 'available', needsKeys: false, description: 'Pay on delivery' });
+    set('IntegrationCatalog/razorpay', { name: 'Razorpay', category: 'payment', status: 'coming_soon', needsKeys: true, description: 'Online payments' });
+    set('Tenants/_default', { businessId: BIZ.babli });
+    set(`Tenants/${TENANT.acme}`, { businessId: BIZ.acme });
+    set('PlatformCounters/receipt_26-27', { next: 5 });
+    set('PlatformAuditLog/pa1', { ...auditEntry(UID.sa, 'superAdmin'), createdAt: T0 });
     set('Ages/a1', { value: '18-24' });
     set('Ages/a2', { value: '25-34' });
 
-    set('Categories/men', { categoryId: 'men', title: 'Men', image: 'https://picsum.photos/seed/men/600/600' });
-    set('Categories/women', { categoryId: 'women', title: 'Women', image: 'https://picsum.photos/seed/women/600/600' });
+    // ---------------------------------------------------------- businesses
+    for (const [bid, tenantId] of [[BIZ.babli, TENANT.babli], [BIZ.acme, TENANT.acme]]) {
+      set(`Businesses/${bid}`, businessDoc(bid, tenantId));
+      set(bp(bid, 'Public/profile'), publicProfile(bid));
+      set(bp(bid, 'Settings/store'), {
+        shippingFee: 99, freeShippingAbove: null, contactEmail: `help@${bid}.example`, contactPhone: '',
+        updatedAt: T0, updatedBy: UID.sa,
+      });
+      set(bp(bid, 'Integrations/cod'), codIntegration());
+      set(bp(bid, 'Integrations/razorpay'), {
+        providerId: 'razorpay', allowed: false, keysManagedBy: 'superAdmin', enabled: false, settings: {},
+        status: 'off', updatedAt: T0, updatedBy: UID.sa,
+      });
+      set(bp(bid, 'Categories/men'), { categoryId: 'men', title: 'Men', image: 'https://picsum.photos/seed/men/600/600' });
+      set(bp(bid, 'AmcPeriods/p2026'), {
+        startDate: '2026-04-01', endDate: '2027-03-31', amount: 12000, paidAmount: 12000, paymentStatus: 'paid',
+        notes: '', paymentLinkUrl: '', createdAt: T0, createdBy: UID.sa, updatedAt: T0, updatedBy: UID.sa,
+      });
+      set(bp(bid, 'AmcPayments/pay1'), {
+        periodId: 'p2026', amount: 12000, mode: 'bank', reference: 'NEFT 123', receivedAt: T0,
+        receiptNo: 'AMC/26-27/0004', recordedBy: UID.sa, createdAt: T0,
+      });
+      set(bp(bid, 'AuditLog/a1'), { ...auditEntry(UID.sa, 'superAdmin', { businessId: bid }), createdAt: T0 });
+      set(bp(bid, 'OrderAudits/x1'), { userId: 'someone', match: true });
+      set(bp(bid, 'Stats/summary'), { userCount: 3, orderCount: 7, salesTotal: 1000, updatedAt: T0 });
+    }
+
+    // ---------------------------------------------------------- babli users
+    set(B(`Users/${UID.alice}`), signupDoc(UID.alice));
+    set(B(`Users/${UID.bob}`), signupDoc(UID.bob, { gender: 2, age: '25-34' }));
+    set(B(`Users/${UID.rita}`), { ...signupDoc(UID.rita), accountStatus: 'restricted' });
+    set(B(`Users/${UID.dave}`), { ...signupDoc(UID.dave), accountStatus: 'disabled' });
+    set(B(`Users/${UID.zed}`), { userId: UID.zed, accountStatus: 'deleted', deletedAt: Timestamp.now() });
+    set(B(`Users/${UID.legacy}`), { ...signupDoc(UID.legacy), gender: null, age: null });
+    set(B(`Users/${UID.admin}`), { ...signupDoc(UID.admin), role: 'admin' });
+    set(B(`Users/${UID.admin2}`), { ...signupDoc(UID.admin2), role: 'admin' });
+    set(B(`Users/${UID.claimOnly}`), signupDoc(UID.claimOnly));
+    set(B(`Users/${UID.roleOnly}`), { ...signupDoc(UID.roleOnly), role: 'admin' });
+    set(B(`Users/${UID.newbie}`), signupDoc(UID.newbie));
+    set(B(`Users/${UID.sa}`), signupDoc(UID.sa));    // the Super Admin also shops at Babli (same pool)
+
+    set(B(`Admins/${UID.admin}`), { uid: UID.admin, email: `${UID.admin}@example.com`, name: 'Admin One', keyId: keyHash('OLD1-OLD1-OLD1-OLD1'), activatedAt: T0, status: 'active' });
+    set(B(`Admins/${UID.admin2}`), { uid: UID.admin2, email: `${UID.admin2}@example.com`, name: 'Admin Two', keyId: keyHash(KEYS.used), activatedAt: T0, status: 'active' });
+    set(B(`Admins/${UID.roleOnly}`), { uid: UID.roleOnly, email: `${UID.roleOnly}@example.com`, name: 'Role Only', keyId: keyHash('OLD2-OLD2-OLD2-OLD2'), activatedAt: T0, status: 'active' });
+
+    set(B(`AdminKeys/${keyHash(KEYS.valid)}`), adminKeyDoc(KEYS.valid));
+    set(B(`AdminKeys/${keyHash(KEYS.bound)}`), adminKeyDoc(KEYS.bound, { boundEmail: `${UID.newbie}@example.com` }));
+    set(B(`AdminKeys/${keyHash(KEYS.used)}`), adminKeyDoc(KEYS.used, { status: 'used', usedBy: UID.admin2, usedAt: T0, proof: normaliseKey(KEYS.used) }));
+    set(B(`AdminKeys/${keyHash(KEYS.expired)}`), adminKeyDoc(KEYS.expired, { expiresAt: PAST }));
+    set(B(`AdminKeys/${keyHash(KEYS.revoked)}`), adminKeyDoc(KEYS.revoked, { status: 'revoked', revokedAt: T0, revokedBy: UID.sa }));
+
+    set(B('Categories/women'), { categoryId: 'women', title: 'Women', image: 'https://picsum.photos/seed/women/600/600' });
 
     // p1: seeded legacy shape; p2: admin-created; p3: archived, out of stock.
-    set('Products/p1', seededProduct('p1'));
-    set('Products/p2', {
+    set(B('Products/p1'), seededProduct('p1'));
+    set(B('Products/p2'), {
       ...productMap('p2', { title: 'Denim Jacket', categoryId: 'men', stock: 3, description: 'Blue denim' }),
       updatedAt: Timestamp.fromDate(new Date('2026-10-19T08:00:00Z')),
       updatedBy: UID.admin,
     });
-    set('Products/p3', {
+    set(B('Products/p3'), {
       ...productMap('p3', { title: 'Summer Dress', categoryId: 'women', gender: 2, stock: 0, archived: true, salesNumber: 5 }),
       updatedAt: Timestamp.fromDate(new Date('2026-10-19T08:00:00Z')),
       updatedBy: UID.admin,
     });
 
+    set(B(`Users/${UID.alice}/Cart/cartLine1`), cartItem());
+    set(B(`Users/${UID.alice}/Cart/cartLine2`), cartItem({ productId: 'p2', productQuantity: 1 }));
+    set(B(`Users/${UID.rita}/Cart/ritaLine`), cartItem());
+    set(B(`Users/${UID.dave}/Cart/daveLine`), cartItem());
+    set(B(`Users/${UID.bob}/Cart/bobLine`), cartItem());
+
+    set(B(`Users/${UID.alice}/Favorites/fav1`), favoriteSnapshot('p1'));
+    set(B(`Users/${UID.bob}/Favorites/favBob`), favoriteSnapshot('p2'));
+    set(B(`Users/${UID.dave}/Favorites/favDave`), favoriteSnapshot('p1'));
+
+    set(B(`Orders/${ORDER.placed}`), migratedOrder(UID.alice));
+    set(B(`Orders/${ORDER.shortId}`), migratedOrder(UID.alice));
+    set(B(`Orders/${ORDER.confirmed}`), stagedOrder(ORDER.confirmed, 'confirmed'));
+    set(B(`Orders/${ORDER.shipped}`), stagedOrder(ORDER.shipped, 'shipped'));
+    set(B(`Orders/${ORDER.delivered}`), stagedOrder(ORDER.delivered, 'delivered'));
+    set(B(`Orders/${ORDER.cancelled}`), stagedOrder(ORDER.cancelled, 'cancelled', 'confirmed'));
+    set(B(`Orders/${ORDER.bob}`), migratedOrder(UID.bob));
+
+    // ---------------------------------------------------------- acme
+    const A = (rel) => bp(BIZ.acme, rel);
+    set(A(`Users/${UID.carol}`), signupDoc(UID.carol));
+    set(A(`Users/${UID.acmeAdmin}`), { ...signupDoc(UID.acmeAdmin), role: 'admin' });
+    set(A(`Users/${UID.acmeNewbie}`), signupDoc(UID.acmeNewbie));
+    set(A(`Admins/${UID.acmeAdmin}`), { uid: UID.acmeAdmin, email: `${UID.acmeAdmin}@example.com`, name: 'Acme Admin', keyId: keyHash('OLD3-OLD3-OLD3-OLD3'), activatedAt: T0, status: 'active' });
+    set(A(`AdminKeys/${keyHash(KEYS.acme)}`), adminKeyDoc(KEYS.acme));
+    set(A('Products/p1'), { ...productMap('p1', { title: 'Acme Widget' }), updatedAt: T0, updatedBy: UID.acmeAdmin });
+    set(A(`Users/${UID.carol}/Cart/carolLine`), cartItem());
+    set(A(`Users/${UID.carol}/Favorites/favCarol`), favoriteSnapshot('p1'));
+    set(A(`Orders/${ORDER.carol}`), { ...stagedOrder(ORDER.carol, 'confirmed'), userId: UID.carol, businessId: BIZ.acme, updatedBy: UID.acmeAdmin });
+
+    // ---------------------------------------------------------- legacy root (read-only)
+    set(`Users/${UID.oldClaim}`, { ...signupDoc(UID.oldClaim), role: 'admin' });
+    set(`Users/${UID.alice}`, signupDoc(UID.alice));
     set(`Users/${UID.alice}/Cart/cartLine1`, cartItem());
-    set(`Users/${UID.alice}/Cart/cartLine2`, cartItem({ productId: 'p2', productQuantity: 1 }));
-    set(`Users/${UID.rita}/Cart/ritaLine`, cartItem());
-    set(`Users/${UID.dave}/Cart/daveLine`, cartItem());
-    set(`Users/${UID.bob}/Cart/bobLine`, cartItem());
-
     set(`Users/${UID.alice}/Favorites/fav1`, favoriteSnapshot('p1'));
-    set(`Users/${UID.bob}/Favorites/favBob`, favoriteSnapshot('p2'));
-    set(`Users/${UID.dave}/Favorites/favDave`, favoriteSnapshot('p1'));
-
-    set(`Users/${UID.alice}/Orders/${ORDER.placed}`, newOrder());
-    set(`Users/${UID.alice}/Orders/${ORDER.shortId}`, newOrder());
-    set(`Users/${UID.alice}/Orders/${ORDER.confirmed}`, stagedOrder(ORDER.confirmed, 'confirmed'));
-    set(`Users/${UID.alice}/Orders/${ORDER.shipped}`, stagedOrder(ORDER.shipped, 'shipped'));
-    set(`Users/${UID.alice}/Orders/${ORDER.delivered}`, stagedOrder(ORDER.delivered, 'delivered'));
-    set(`Users/${UID.alice}/Orders/${ORDER.cancelled}`, stagedOrder(ORDER.cancelled, 'cancelled', 'confirmed'));
-    set(`Users/${UID.bob}/Orders/${ORDER.bob}`, newOrder());
-
+    set(`Users/${UID.alice}/Orders/${ORDER.placed}`, orderFields());
+    set('Products/p1', seededProduct('p1'));
+    set('Categories/men', { categoryId: 'men', title: 'Men', image: 'https://picsum.photos/seed/men/600/600' });
+    set('Banners/b1', { bannerId: 'b1', title: 'Old', subtitle: '', buttonText: '', image: 'https://picsum.photos/seed/b1/1200/540', categoryId: '', active: true, order: 0 });
     set(`OrderAudits/${ORDER.placed}`, { userId: UID.alice, match: true });
     set('AdminAuditLog/entry1', { action: 'setUserAccountStatus', by: UID.admin });
 

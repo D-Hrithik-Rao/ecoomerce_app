@@ -1,8 +1,16 @@
-// Emulator tests for ../firestore.rules.
+// Emulator tests for ../firestore.rules: the single-store cases, rebased onto
+// the business paths of Babli (Businesses/babli/..., tenantId '').
 //
-// "allows" tests replay the exact payloads the Flutter customer app and the
+// "allows" tests replay the exact payloads the Flutter shopper app and the
 // admin dashboard send; "denies" tests are the abuse cases the rules exist for.
+// The multi-business cases (isolation matrix, key activation, locks,
+// integrations, AMC, platform documents, legacy paths) are in
+// firestore.platform.test.mjs.
 // Run with `npm test` (starts and stops the emulators) from firebase_tests/.
+//
+// Spark mode: roles come from documents and custom claims are ignored, so the
+// admin actors carry no claims, a claim-only user is NOT an admin, and a user
+// with role 'admin' but no claim IS one.
 
 import assert from 'node:assert/strict';
 import { assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
@@ -28,6 +36,7 @@ import {
 } from 'firebase/firestore';
 import {
   ADMIN_CLAIMS,
+  B,
   NEW_IN_SINCE,
   ORDER,
   UID,
@@ -35,6 +44,7 @@ import {
   codeFromOrderId,
   createTestEnv,
   favoriteSnapshot,
+  initialTimeline,
   largestProduct,
   newOrder,
   orderLine,
@@ -45,6 +55,7 @@ import {
   stageUpdate,
   stamp,
   timelineFor,
+  tokenFor,
 } from './helpers.mjs';
 import {
   dartCartFields,
@@ -62,19 +73,17 @@ import {
 const allowed = (promise) => assertSucceeds(promise);
 const denied = (promise) => assertFails(promise);
 
-describe('firestore.rules', function () {
+describe('firestore.rules (Babli store, business paths)', function () {
   let testEnv;
   const db = {};
 
   before(async function () {
     testEnv = await createTestEnv({ firestore: true });
     db.anon = testEnv.unauthenticatedContext().firestore();
-    for (const name of ['alice', 'bob', 'rita', 'dave', 'zed', 'nora', 'legacy', 'roleOnly']) {
-      db[name] = testEnv.authenticatedContext(UID[name], { email: `${UID[name]}@example.com` }).firestore();
+    for (const name of ['alice', 'bob', 'rita', 'dave', 'zed', 'nora', 'legacy', 'roleOnly', 'admin', 'admin2']) {
+      db[name] = testEnv.authenticatedContext(UID[name], tokenFor(UID[name])).firestore();
     }
-    db.admin = testEnv.authenticatedContext(UID.admin, ADMIN_CLAIMS).firestore();
-    db.admin2 = testEnv.authenticatedContext(UID.admin2, ADMIN_CLAIMS).firestore();
-    db.claimOnly = testEnv.authenticatedContext(UID.claimOnly, ADMIN_CLAIMS).firestore();
+    db.claimOnly = testEnv.authenticatedContext(UID.claimOnly, tokenFor(UID.claimOnly, { claims: ADMIN_CLAIMS })).firestore();
     db.noEmail = testEnv.authenticatedContext('noEmailUser').firestore();
   });
 
@@ -87,11 +96,18 @@ describe('firestore.rules', function () {
     await seed(testEnv);
   });
 
-  const userRef = (fs, uid) => doc(fs, `Users/${uid}`);
-  const orderRef = (fs, orderId, uid = UID.alice) => doc(fs, `Users/${uid}/Orders/${orderId}`);
+  const userRef = (fs, uid) => doc(fs, B(`Users/${uid}`));
+  const orderRef = (fs, orderId) => doc(fs, B(`Orders/${orderId}`));
+  const ordersOf = (fs) => collection(fs, B('Orders'));
+
+  /** Checkout as the app does it: an auto id, then the order with its code. */
+  function placeOrder(fs, uid, overrides = {}) {
+    const ref = doc(ordersOf(fs));
+    return setDoc(ref, newOrder(ref.id, uid, overrides));
+  }
 
   // ===========================================================================
-  describe('Users: customer signup and profile', function () {
+  describe('Users: shopper signup and profile', function () {
     it('allows signup with the exact app payload (gender 1, age "", image null)', async function () {
       await allowed(setDoc(userRef(db.nora, UID.nora), signupDoc(UID.nora)));
     });
@@ -149,57 +165,57 @@ describe('firestore.rules', function () {
       await denied(setDoc(userRef(db.anon, UID.nora), signupDoc(UID.nora)));
     });
 
-    it('allows a customer to read their own profile', async function () {
+    it('allows a shopper to read their own profile', async function () {
       const snapshot = await allowed(getDoc(userRef(db.alice, UID.alice)));
       assert.equal(snapshot.data().userId, UID.alice);
     });
 
-    it('allows a customer without a profile document to read the (missing) document', async function () {
+    it('allows a shopper without a profile document to read the (missing) document', async function () {
       const snapshot = await allowed(getDoc(userRef(db.nora, UID.nora)));
       assert.equal(snapshot.exists(), false);
     });
 
-    it("denies reading another customer's profile", async function () {
+    it("denies reading another shopper's profile", async function () {
       await denied(getDoc(userRef(db.alice, UID.bob)));
     });
 
-    it('denies a customer listing Users', async function () {
-      await denied(getDocs(collection(db.alice, 'Users')));
+    it('denies a shopper listing Users', async function () {
+      await denied(getDocs(collection(db.alice, B('Users'))));
     });
 
     it('denies a visitor reading a profile', async function () {
       await denied(getDoc(userRef(db.anon, UID.alice)));
     });
 
-    it('allows a customer to change their own name', async function () {
+    it('allows a shopper to change their own name', async function () {
       await allowed(updateDoc(userRef(db.alice, UID.alice), { firstName: 'Alicia' }));
     });
 
-    it('denies a customer writing role on their profile', async function () {
+    it('denies a shopper writing role on their profile', async function () {
       await denied(updateDoc(userRef(db.alice, UID.alice), { role: 'admin' }));
     });
 
-    it('denies a customer writing accountStatus on their profile', async function () {
+    it('denies a shopper writing accountStatus on their profile', async function () {
       await denied(updateDoc(userRef(db.rita, UID.rita), { accountStatus: 'active' }));
     });
 
-    it('denies a customer changing their email', async function () {
+    it('denies a shopper changing their email', async function () {
       await denied(updateDoc(userRef(db.alice, UID.alice), { email: 'other@example.com' }));
     });
 
-    it('denies a customer changing their image', async function () {
+    it('denies a shopper changing their image', async function () {
       await denied(updateDoc(userRef(db.alice, UID.alice), { image: 'https://tracker.example/p.gif' }));
     });
 
-    it('denies a disabled customer editing their profile', async function () {
+    it('denies a disabled shopper editing their profile', async function () {
       await denied(updateDoc(userRef(db.dave, UID.dave), { firstName: 'Dave' }));
     });
 
-    it('denies a deleted customer re-creating their profile over the tombstone', async function () {
+    it('denies a deleted shopper re-creating their profile over the tombstone', async function () {
       await denied(setDoc(userRef(db.zed, UID.zed), signupDoc(UID.zed)));
     });
 
-    it('denies a customer deleting their profile', async function () {
+    it('denies a shopper deleting their profile', async function () {
       await denied(deleteDoc(userRef(db.alice, UID.alice)));
     });
   });
@@ -207,7 +223,7 @@ describe('firestore.rules', function () {
   // ===========================================================================
   describe('Users: admin access', function () {
     it('allows an admin to list Users', async function () {
-      const snapshot = await allowed(getDocs(collection(db.admin, 'Users')));
+      const snapshot = await allowed(getDocs(collection(db.admin, B('Users'))));
       assert.ok(snapshot.size >= 9);
     });
 
@@ -216,7 +232,7 @@ describe('firestore.rules', function () {
     });
 
     it('allows an admin count() on Users', async function () {
-      await allowed(getCountFromServer(collection(db.admin, 'Users')));
+      await allowed(getCountFromServer(collection(db.admin, B('Users'))));
     });
 
     it('allows an admin profile edit {firstName, lastName, gender, age, updatedAt, updatedBy}', async function () {
@@ -230,7 +246,7 @@ describe('firestore.rules', function () {
     });
 
     for (const [uid, status] of [[UID.alice, 'restricted'], [UID.alice, 'disabled'], [UID.rita, 'active']]) {
-      it(`allows an admin to set accountStatus '${status}' (fallback without Cloud Functions)`, async function () {
+      it(`allows an admin to set accountStatus '${status}' (no Cloud Functions on Spark)`, async function () {
         await allowed(updateDoc(userRef(db.admin, uid), { accountStatus: status, ...stamp() }));
       });
     }
@@ -253,7 +269,7 @@ describe('firestore.rules', function () {
       await denied(updateDoc(userRef(db.admin, UID.admin2), { accountStatus: 'restricted', ...stamp() }));
     });
 
-    it("denies an admin setting accountStatus 'deleted' (Cloud Function only)", async function () {
+    it("denies an admin setting accountStatus 'deleted' (server code only)", async function () {
       await denied(updateDoc(userRef(db.admin, UID.alice), { accountStatus: 'deleted', ...stamp() }));
     });
 
@@ -269,8 +285,9 @@ describe('firestore.rules', function () {
       await denied(updateDoc(userRef(db.admin, UID.zed), { firstName: 'Zed', ...stamp() }));
     });
 
-    it('denies an admin granting role: admin to a customer', async function () {
+    it('denies an admin granting role: admin to a shopper', async function () {
       await denied(updateDoc(userRef(db.admin, UID.bob), { role: 'admin', ...stamp() }));
+      await denied(updateDoc(userRef(db.admin, UID.bob), { role: 'admin' }));
     });
 
     it('denies an admin removing their own role', async function () {
@@ -279,6 +296,7 @@ describe('firestore.rules', function () {
 
     it("denies an admin changing another admin's role", async function () {
       await denied(updateDoc(userRef(db.admin, UID.admin2), { role: 'customer', ...stamp() }));
+      await denied(updateDoc(userRef(db.admin, UID.admin2), { role: '' }));
     });
 
     for (const [field, value] of [['email', 'new@example.com'], ['userId', 'someoneelse'], ['image', 'https://example.com/a.png']]) {
@@ -309,26 +327,26 @@ describe('firestore.rules', function () {
       await denied(deleteDoc(userRef(db.admin, UID.bob)));
     });
 
-    it('denies a claim-only admin (no role mirror) listing Users', async function () {
-      await denied(getDocs(collection(db.claimOnly, 'Users')));
+    it('denies a claim-only user (admin:true claim, no role) listing Users', async function () {
+      await denied(getDocs(collection(db.claimOnly, B('Users'))));
     });
 
-    it('denies a claim-only admin changing accountStatus', async function () {
+    it('denies a claim-only user changing accountStatus', async function () {
       await denied(updateDoc(userRef(db.claimOnly, UID.alice), { accountStatus: 'disabled', ...stamp(UID.claimOnly) }));
     });
 
-    it('denies a role-mirror-only user (no claim) listing Users', async function () {
-      await denied(getDocs(collection(db.roleOnly, 'Users')));
+    it('allows a user with role admin and no claim to list Users (claims are ignored)', async function () {
+      await allowed(getDocs(collection(db.roleOnly, B('Users'))));
     });
 
-    it('denies a role-mirror-only user (no claim) changing accountStatus', async function () {
-      await denied(updateDoc(userRef(db.roleOnly, UID.alice), { accountStatus: 'disabled', ...stamp(UID.roleOnly) }));
+    it('allows a user with role admin and no claim to change accountStatus', async function () {
+      await allowed(updateDoc(userRef(db.roleOnly, UID.alice), { accountStatus: 'disabled', ...stamp(UID.roleOnly) }));
     });
   });
 
   // ===========================================================================
   describe('Users/{uid}/Cart', function () {
-    const cart = (fs, uid = UID.alice) => collection(fs, `Users/${uid}/Cart`);
+    const cart = (fs, uid = UID.alice) => collection(fs, B(`Users/${uid}/Cart`));
 
     it('allows adding the exact AddToCartReq payload', async function () {
       await allowed(addDoc(cart(db.alice), cartItem()));
@@ -339,17 +357,17 @@ describe('firestore.rules', function () {
     });
 
     it('allows Dart doubles on the wire (doubleValue 999.0)', async function () {
-      await expectRestAllowed(restWrite({ uid: UID.alice, path: `Users/${UID.alice}/Cart/dartLine`, fields: dartCartFields() }));
+      await expectRestAllowed(restWrite({ uid: UID.alice, path: B(`Users/${UID.alice}/Cart/dartLine`), fields: dartCartFields() }));
     });
 
     it('allows listing and reading own cart', async function () {
       const snapshot = await allowed(getDocs(cart(db.alice)));
       assert.equal(snapshot.size, 2);
-      await allowed(getDoc(doc(db.alice, `Users/${UID.alice}/Cart/cartLine1`)));
+      await allowed(getDoc(doc(db.alice, B(`Users/${UID.alice}/Cart/cartLine1`))));
     });
 
     it('allows deleting own cart line', async function () {
-      await allowed(deleteDoc(doc(db.alice, `Users/${UID.alice}/Cart/cartLine1`)));
+      await allowed(deleteDoc(doc(db.alice, B(`Users/${UID.alice}/Cart/cartLine1`))));
     });
 
     it("denies an extra key (e.g. 'id')", async function () {
@@ -374,54 +392,55 @@ describe('firestore.rules', function () {
     });
 
     it('denies updating a cart line', async function () {
-      await denied(updateDoc(doc(db.alice, `Users/${UID.alice}/Cart/cartLine1`), { productQuantity: 3 }));
+      await denied(updateDoc(doc(db.alice, B(`Users/${UID.alice}/Cart/cartLine1`)), { productQuantity: 3 }));
     });
 
-    it("denies reading another customer's cart", async function () {
+    it("denies reading another shopper's cart", async function () {
       await denied(getDocs(cart(db.alice, UID.bob)));
-      await denied(getDoc(doc(db.alice, `Users/${UID.bob}/Cart/bobLine`)));
+      await denied(getDoc(doc(db.alice, B(`Users/${UID.bob}/Cart/bobLine`))));
     });
 
-    it("denies writing another customer's cart", async function () {
+    it("denies writing another shopper's cart", async function () {
       await denied(addDoc(cart(db.alice, UID.bob), cartItem()));
-      await denied(deleteDoc(doc(db.alice, `Users/${UID.bob}/Cart/bobLine`)));
+      await denied(deleteDoc(doc(db.alice, B(`Users/${UID.bob}/Cart/bobLine`))));
     });
 
     it('denies a visitor adding to a cart', async function () {
       await denied(addDoc(cart(db.anon), cartItem()));
     });
 
-    it('allows a restricted customer to use the cart (add and delete)', async function () {
+    it('allows a restricted shopper to use the cart (add and delete)', async function () {
       await allowed(addDoc(cart(db.rita, UID.rita), cartItem()));
-      await allowed(deleteDoc(doc(db.rita, `Users/${UID.rita}/Cart/ritaLine`)));
+      await allowed(deleteDoc(doc(db.rita, B(`Users/${UID.rita}/Cart/ritaLine`))));
     });
 
-    it('denies a disabled customer adding to or deleting from the cart', async function () {
+    it('denies a disabled shopper adding to or deleting from the cart', async function () {
       await denied(addDoc(cart(db.dave, UID.dave), cartItem()));
-      await denied(deleteDoc(doc(db.dave, `Users/${UID.dave}/Cart/daveLine`)));
+      await denied(deleteDoc(doc(db.dave, B(`Users/${UID.dave}/Cart/daveLine`))));
     });
 
-    it('denies a deleted customer (tombstone) adding to the cart', async function () {
+    it('denies a deleted shopper (tombstone) adding to the cart', async function () {
       await denied(addDoc(cart(db.zed, UID.zed), cartItem()));
     });
 
-    it('allows a customer without a profile document (missing = active)', async function () {
+    it('allows a shopper without a profile document (missing = active)', async function () {
       await allowed(addDoc(cart(db.nora, UID.nora), cartItem()));
     });
 
-    it("allows an admin to list and read a customer's cart", async function () {
-      await allowed(getDocs(cart(db.admin)));
-      await allowed(getDoc(doc(db.admin, `Users/${UID.alice}/Cart/cartLine1`)));
+    // Spec 3.2: Cart and Favorites are readable by the user only.
+    it("denies an admin listing or reading a shopper's cart (user only)", async function () {
+      await denied(getDocs(cart(db.admin)));
+      await denied(getDoc(doc(db.admin, B(`Users/${UID.alice}/Cart/cartLine1`))));
     });
 
-    it("denies an admin writing a customer's cart", async function () {
+    it("denies an admin writing a shopper's cart", async function () {
       await denied(addDoc(cart(db.admin), cartItem()));
     });
   });
 
   // ===========================================================================
   describe('Users/{uid}/Favorites', function () {
-    const favorites = (fs, uid = UID.alice) => collection(fs, `Users/${uid}/Favorites`);
+    const favorites = (fs, uid = UID.alice) => collection(fs, B(`Users/${uid}/Favorites`));
 
     it('allows adding the full product snapshot (stock null)', async function () {
       await allowed(addDoc(favorites(db.alice), favoriteSnapshot('p2')));
@@ -457,145 +476,186 @@ describe('firestore.rules', function () {
     });
 
     it('denies updating a favorite', async function () {
-      await denied(updateDoc(doc(db.alice, `Users/${UID.alice}/Favorites/fav1`), { title: 'Changed' }));
+      await denied(updateDoc(doc(db.alice, B(`Users/${UID.alice}/Favorites/fav1`)), { title: 'Changed' }));
     });
 
-    it("denies reading another customer's favorites", async function () {
+    it("denies reading another shopper's favorites", async function () {
       await denied(getDocs(favorites(db.alice, UID.bob)));
     });
 
-    it('allows a restricted customer to add a favorite', async function () {
+    it('allows a restricted shopper to add a favorite', async function () {
       await allowed(addDoc(favorites(db.rita, UID.rita), favoriteSnapshot('p1')));
     });
 
-    it('denies a disabled customer adding or removing favorites', async function () {
+    it('denies a disabled shopper adding or removing favorites', async function () {
       await denied(addDoc(favorites(db.dave, UID.dave), favoriteSnapshot('p2')));
-      await denied(deleteDoc(doc(db.dave, `Users/${UID.dave}/Favorites/favDave`)));
+      await denied(deleteDoc(doc(db.dave, B(`Users/${UID.dave}/Favorites/favDave`))));
     });
 
-    it('denies a deleted customer (tombstone) adding a favorite', async function () {
+    it('denies a deleted shopper (tombstone) adding a favorite', async function () {
       await denied(addDoc(favorites(db.zed, UID.zed), favoriteSnapshot('p2')));
     });
 
-    it("allows an admin to list and read a customer's favorites", async function () {
-      await allowed(getDocs(favorites(db.admin)));
-      await allowed(getDoc(doc(db.admin, `Users/${UID.alice}/Favorites/fav1`)));
+    it("denies an admin listing or reading a shopper's favorites (user only)", async function () {
+      await denied(getDocs(favorites(db.admin)));
+      await denied(getDoc(doc(db.admin, B(`Users/${UID.alice}/Favorites/fav1`))));
     });
   });
 
   // ===========================================================================
-  describe('Users/{uid}/Orders: customer checkout', function () {
-    const orders = (fs, uid = UID.alice) => collection(fs, `Users/${uid}/Orders`);
-
-    it('allows the exact 5-key order with a whole-number totalPrice', async function () {
+  describe('Orders: shopper checkout (Businesses/{bid}/Orders)', function () {
+    it('allows the exact 14-key order with a whole-number totalPrice', async function () {
       const lines = [orderLine(1, { totalPrice: 699 }), orderLine(2, { totalPrice: 1398 })];
-      const order = newOrder(lines);
+      const ref = doc(ordersOf(db.alice));
+      const order = newOrder(ref.id, UID.alice, { lines });
       assert.equal(order.totalPrice, 2097);
-      await allowed(addDoc(orders(db.alice), order));
+      assert.equal(Object.keys(order).length, 14);
+      await allowed(setDoc(ref, order));
     });
 
     it('allows a fractional totalPrice', async function () {
-      await allowed(addDoc(orders(db.alice), newOrder()));
+      await allowed(placeOrder(db.alice, UID.alice));
     });
 
     it("allows an empty shippingAddress ('')", async function () {
-      await allowed(addDoc(orders(db.alice), newOrder(undefined, { shippingAddress: '' })));
+      await allowed(placeOrder(db.alice, UID.alice, { shippingAddress: '' }));
     });
 
-    it('allows Dart doubles on the wire (doubleValue totals)', async function () {
-      await expectRestAllowed(restWrite({ uid: UID.alice, path: `Users/${UID.alice}/Orders/dartOrder0000000001`, fields: dartOrderFields() }));
+    it('allows a free-shipping order with a COD charge (shippingFee 0, codCharge 40)', async function () {
+      await allowed(placeOrder(db.alice, UID.alice, { shippingFee: 0, codCharge: 40 }));
+    });
+
+    it('allows Dart doubles on the wire (doubleValue totals, server-time createdAt)', async function () {
+      const orderId = 'dartOrder0000000001';
+      await expectRestAllowed(restWrite({
+        uid: UID.alice, path: B(`Orders/${orderId}`), fields: dartOrderFields(orderId), serverTimeFields: ['createdAt'],
+      }));
     });
 
     it('allows the full checkout: create the order, then delete each cart line', async function () {
       const lines = [orderLine(1, { id: 'cartLine1' }), orderLine(2, { id: 'cartLine2' })];
-      await allowed(addDoc(orders(db.alice), newOrder(lines)));
+      await allowed(placeOrder(db.alice, UID.alice, { lines }));
       for (const line of lines) {
-        await allowed(deleteDoc(doc(db.alice, `Users/${UID.alice}/Cart/${line.id}`)));
+        await allowed(deleteDoc(doc(db.alice, B(`Users/${UID.alice}/Cart/${line.id}`))));
       }
     });
 
-    it('allows listing and reading own orders', async function () {
-      const snapshot = await allowed(getDocs(orders(db.alice)));
+    it("allows listing own orders (where userId == uid) and reading one", async function () {
+      const snapshot = await allowed(getDocs(query(ordersOf(db.alice), where('userId', '==', UID.alice))));
       assert.ok(snapshot.size >= 6);
       await allowed(getDoc(orderRef(db.alice, ORDER.placed)));
     });
 
-    for (const [field, value] of [
-      ['status', 'delivered'],
-      ['code', 'AB3DE5GH'],
-      ['orderStatus', timelineFor('delivered')],
-      ['userId', UID.alice],
+    it("allows the 'my orders' query ordered by createdDate", async function () {
+      await allowed(getDocs(query(ordersOf(db.alice), where('userId', '==', UID.alice), orderBy('createdDate', 'desc'))));
+    });
+
+    for (const [name, overrides] of [
+      ["status 'delivered'", { status: 'delivered' }],
+      ['a code not derived from the order id', { code: 'AB3DE5GH' }],
+      ['a delivered timeline', { orderStatus: timelineFor('delivered') }],
+      ["another shopper's userId", { userId: UID.bob }],
+      ['businessId of another business', { businessId: 'acme' }],
+      ["paymentMethod 'razorpay'", { paymentMethod: 'razorpay' }],
+      ['a negative shippingFee', { shippingFee: -1 }],
+      ['shippingFee as a string', { shippingFee: '99' }],
+      ['a negative codCharge', { codCharge: -5 }],
+      ['a device-clock createdAt', { createdAt: Timestamp.now() }],
+      ['an extra field (discount)', { discount: 100 }],
+      ['updatedAt/updatedBy stamps', { updatedAt: serverTimestamp(), updatedBy: UID.alice }],
     ]) {
-      it(`denies an order that sets ${field}`, async function () {
-        await denied(addDoc(orders(db.alice), { ...newOrder(), [field]: value }));
+      it(`denies an order with ${name}`, async function () {
+        await denied(placeOrder(db.alice, UID.alice, overrides));
       });
     }
 
+    for (const key of ['userId', 'businessId', 'paymentMethod', 'shippingFee', 'codCharge', 'code', 'status', 'orderStatus', 'createdAt']) {
+      it(`denies an order without ${key}`, async function () {
+        const ref = doc(ordersOf(db.alice));
+        const order = newOrder(ref.id, UID.alice);
+        delete order[key];
+        await denied(setDoc(ref, order));
+      });
+    }
+
+    it('denies an initial timeline that is not OrderStageFlow.initialTimeline()', async function () {
+      const timeline = initialTimeline();
+      await denied(placeOrder(db.alice, UID.alice, { orderStatus: timeline.slice(0, 3) }));
+      await denied(placeOrder(db.alice, UID.alice, { orderStatus: timeline.map((s) => ({ ...s, done: true })) }));
+      await denied(placeOrder(db.alice, UID.alice, { orderStatus: [{ ...timeline[0], title: 'Order Confirmed' }, ...timeline.slice(1)] }));
+      await denied(placeOrder(db.alice, UID.alice, { orderStatus: timeline.map((s) => ({ ...s, createdDate: '2026-10-20' })) }));
+    });
+
     it('denies an itemCount that does not match products.length', async function () {
-      await denied(addDoc(orders(db.alice), newOrder(undefined, { itemCount: 3 })));
+      await denied(placeOrder(db.alice, UID.alice, { itemCount: 3 }));
     });
 
     it('denies an order with no products', async function () {
-      await denied(addDoc(orders(db.alice), newOrder([], { itemCount: 0, totalPrice: 0 })));
+      await denied(placeOrder(db.alice, UID.alice, { lines: [], itemCount: 0, totalPrice: 0 }));
     });
 
     it('denies totalPrice as a string', async function () {
-      await denied(addDoc(orders(db.alice), newOrder(undefined, { totalPrice: '2098.5' })));
+      await denied(placeOrder(db.alice, UID.alice, { totalPrice: '2098.5' }));
     });
 
     it('denies createdDate as a Timestamp (the app writes a String)', async function () {
-      await denied(addDoc(orders(db.alice), newOrder(undefined, { createdDate: Timestamp.now() })));
+      await denied(placeOrder(db.alice, UID.alice, { createdDate: Timestamp.now() }));
     });
 
     it('denies an order without shippingAddress', async function () {
-      const { shippingAddress, ...incomplete } = newOrder();
-      await denied(addDoc(orders(db.alice), incomplete));
+      const ref = doc(ordersOf(db.alice));
+      const { shippingAddress, ...incomplete } = newOrder(ref.id, UID.alice);
+      await denied(setDoc(ref, incomplete));
     });
 
-    it('denies a restricted customer placing an order', async function () {
-      await denied(addDoc(orders(db.rita, UID.rita), newOrder()));
+    it('denies a restricted shopper placing an order', async function () {
+      await denied(placeOrder(db.rita, UID.rita));
     });
 
-    it('denies a disabled customer placing an order', async function () {
-      await denied(addDoc(orders(db.dave, UID.dave), newOrder()));
+    it('denies a disabled shopper placing an order', async function () {
+      await denied(placeOrder(db.dave, UID.dave));
     });
 
-    it('denies a deleted customer (tombstone) placing an order', async function () {
-      await denied(addDoc(orders(db.zed, UID.zed), newOrder()));
+    it('denies a deleted shopper (tombstone) placing an order', async function () {
+      await denied(placeOrder(db.zed, UID.zed));
     });
 
-    it('allows a customer without a profile document to order (missing = active)', async function () {
-      await allowed(addDoc(orders(db.nora, UID.nora), newOrder()));
+    it('allows a shopper without a profile document to order (missing = active)', async function () {
+      await allowed(placeOrder(db.nora, UID.nora));
     });
 
-    it("denies placing an order in another customer's collection", async function () {
-      await denied(addDoc(orders(db.alice, UID.bob), newOrder()));
+    it('denies placing an order for another shopper', async function () {
+      await denied(placeOrder(db.alice, UID.bob));
     });
 
     it('denies a visitor placing an order', async function () {
-      await denied(addDoc(orders(db.anon), newOrder()));
+      await denied(placeOrder(db.anon, 'anon'));
     });
 
-    it('denies a customer updating their own order status', async function () {
+    it('denies a shopper updating their own order status', async function () {
       await denied(updateDoc(orderRef(db.alice, ORDER.placed), stageUpdate('cancelled', {
         cancelReason: 'Changed my mind', adminUid: UID.alice,
       })));
     });
 
-    it('denies a customer changing their own order address', async function () {
+    it('denies a shopper changing their own order address', async function () {
       await denied(updateDoc(orderRef(db.alice, ORDER.placed), { shippingAddress: 'Somewhere else' }));
     });
 
-    it('denies a customer deleting their own order', async function () {
+    it('denies a shopper deleting their own order', async function () {
       await denied(deleteDoc(orderRef(db.alice, ORDER.placed)));
     });
 
-    it("denies reading another customer's orders", async function () {
-      await denied(getDoc(orderRef(db.alice, ORDER.bob, UID.bob)));
-      await denied(getDocs(orders(db.alice, UID.bob)));
+    it("denies reading another shopper's orders", async function () {
+      await denied(getDoc(orderRef(db.alice, ORDER.bob)));
+      await denied(getDocs(query(ordersOf(db.alice), where('userId', '==', UID.bob))));
     });
 
-    it("denies a customer's collectionGroup('Orders') query", async function () {
+    it('denies a shopper listing all orders without the userId filter', async function () {
+      await denied(getDocs(ordersOf(db.alice)));
+    });
+
+    it("denies a shopper's collectionGroup('Orders') query", async function () {
       await denied(getDocs(collectionGroup(db.alice, 'Orders')));
     });
 
@@ -605,18 +665,29 @@ describe('firestore.rules', function () {
   });
 
   // ===========================================================================
-  describe('Users/{uid}/Orders: admin order management', function () {
-    it("allows an admin collectionGroup('Orders') read of every order", async function () {
-      const snapshot = await allowed(getDocs(collectionGroup(db.admin, 'Orders')));
-      assert.ok(snapshot.size >= 7);
+  describe('Orders: admin order management', function () {
+    it("denies even an admin's collectionGroup('Orders') query (no {path=**} rule)", async function () {
+      await denied(getDocs(collectionGroup(db.admin, 'Orders')));
     });
 
-    it("allows an admin to list and read a customer's orders", async function () {
-      await allowed(getDocs(collection(db.admin, `Users/${UID.alice}/Orders`)));
+    it('allows an admin to list every order of the business and read one', async function () {
+      const snapshot = await allowed(getDocs(ordersOf(db.admin)));
+      assert.ok(snapshot.size >= 7);
       await allowed(getDoc(orderRef(db.admin, ORDER.placed)));
     });
 
-    it('allows placed (app-created, no status) -> confirmed, adding the code', async function () {
+    it('allows the admin order queries (by status, newest first, count)', async function () {
+      await allowed(getDocs(query(ordersOf(db.admin), where('status', '==', 'confirmed'), orderBy('createdDate', 'desc'))));
+      await allowed(getCountFromServer(ordersOf(db.admin)));
+    });
+
+    it('allows an admin to move a freshly placed (stamped) order to confirmed', async function () {
+      const ref = doc(ordersOf(db.alice));
+      await setDoc(ref, newOrder(ref.id, UID.alice));
+      await allowed(updateDoc(doc(db.admin, ref.path), stageUpdate('confirmed')));
+    });
+
+    it('allows placed (migrated, no status) -> confirmed, adding the code', async function () {
       const code = codeFromOrderId(ORDER.placed);
       assert.equal(code, 'AB3DE5GH');
       await allowed(updateDoc(orderRef(db.admin, ORDER.placed), stageUpdate('confirmed', { code })));
@@ -708,6 +779,9 @@ describe('firestore.rules', function () {
       ['products', [orderLine(1, { totalPrice: 1 })]],
       ['shippingAddress', 'Changed by admin'],
       ['itemCount', 9],
+      ['userId', 'bob'],
+      ['shippingFee', 0],
+      ['codCharge', 0.5],
     ]) {
       it(`denies an admin changing ${field} along with a valid transition`, async function () {
         await denied(updateDoc(orderRef(db.admin, ORDER.placed), { ...stageUpdate('confirmed'), [field]: value }));
@@ -774,15 +848,17 @@ describe('firestore.rules', function () {
       await denied(deleteDoc(orderRef(db.admin, ORDER.placed)));
     });
 
-    it('denies a claim-only admin (no role mirror) updating an order', async function () {
+    it('denies a claim-only user updating an order', async function () {
       await denied(updateDoc(orderRef(db.claimOnly, ORDER.placed), stageUpdate('confirmed', { adminUid: UID.claimOnly })));
     });
 
-    it("denies a claim-only admin's collectionGroup('Orders') query", async function () {
+    it("denies a claim-only user's collectionGroup('Orders') query and order list", async function () {
       await denied(getDocs(collectionGroup(db.claimOnly, 'Orders')));
+      await denied(getDocs(ordersOf(db.claimOnly)));
     });
 
-    it("denies a role-mirror-only user's collectionGroup('Orders') query", async function () {
+    it('allows a role-only admin (no claim) to list orders; denies their collectionGroup query', async function () {
+      await allowed(getDocs(ordersOf(db.roleOnly)));
       await denied(getDocs(collectionGroup(db.roleOnly, 'Orders')));
     });
   });
@@ -790,27 +866,27 @@ describe('firestore.rules', function () {
   // ===========================================================================
   describe('Catalog reads (storefront)', function () {
     for (const actor of ['anon', 'alice']) {
-      const who = actor === 'anon' ? 'a visitor' : 'a customer';
+      const who = actor === 'anon' ? 'a visitor' : 'a shopper';
 
       it(`allows ${who} the Top Selling query (salesNumber >= 20)`, async function () {
-        const snapshot = await allowed(getDocs(query(collection(db[actor], 'Products'), where('salesNumber', '>=', 20))));
+        const snapshot = await allowed(getDocs(query(collection(db[actor], B('Products')), where('salesNumber', '>=', 20))));
         assert.ok(snapshot.size >= 2);
       });
 
       it(`allows ${who} the New In query (createdDate >= 2024-07-25)`, async function () {
-        await allowed(getDocs(query(collection(db[actor], 'Products'), where('createdDate', '>=', NEW_IN_SINCE))));
+        await allowed(getDocs(query(collection(db[actor], B('Products')), where('createdDate', '>=', NEW_IN_SINCE))));
       });
 
       it(`allows ${who} the category query (categoryId == 'men')`, async function () {
-        await allowed(getDocs(query(collection(db[actor], 'Products'), where('categoryId', '==', 'men'))));
+        await allowed(getDocs(query(collection(db[actor], B('Products')), where('categoryId', '==', 'men'))));
       });
 
       it(`allows ${who} the search query (title >= 'D')`, async function () {
-        await allowed(getDocs(query(collection(db[actor], 'Products'), where('title', '>=', 'D'))));
+        await allowed(getDocs(query(collection(db[actor], B('Products')), where('title', '>=', 'D'))));
       });
 
       it(`allows ${who} to read all Categories`, async function () {
-        const snapshot = await allowed(getDocs(collection(db[actor], 'Categories')));
+        const snapshot = await allowed(getDocs(collection(db[actor], B('Categories'))));
         assert.equal(snapshot.size, 2);
       });
 
@@ -822,7 +898,7 @@ describe('firestore.rules', function () {
 
   // ===========================================================================
   describe('Products: admin writes', function () {
-    const productRef = (fs, id) => doc(fs, `Products/${id}`);
+    const productRef = (fs, id) => doc(fs, B(`Products/${id}`));
 
     it('allows creating a product with the full ProductModel map (stock null) + updatedAt/updatedBy', async function () {
       await allowed(setDoc(productRef(db.admin, 'newp'), { ...productMap('newp'), ...stamp() }));
@@ -840,7 +916,7 @@ describe('firestore.rules', function () {
       await allowed(updateDoc(productRef(db.admin, 'bigp'), { archived: true, ...stamp() }));
       await allowed(updateDoc(productRef(db.admin, 'bigp'), { stock: null, ...stamp() }));
       await expectRestAllowed(restWrite({
-        uid: UID.admin, claims: ADMIN_CLAIMS, path: 'Products/bigrest',
+        uid: UID.admin, path: B('Products/bigrest'),
         fields: toRestFields({ ...largestProduct('bigrest'), updatedBy: UID.admin }), serverTimeFields: ['updatedAt'],
       }));
     });
@@ -870,7 +946,7 @@ describe('firestore.rules', function () {
         else product.sku = sku;
         await denied(setDoc(productRef(db.admin, 'skubad'), { ...product, ...stamp() }));
         await expectRestDenied(restWrite({
-          uid: UID.admin, claims: ADMIN_CLAIMS, path: 'Products/skubad',
+          uid: UID.admin, path: B('Products/skubad'),
           fields: toRestFields({ ...product, updatedBy: UID.admin }), serverTimeFields: ['updatedAt'],
         }));
       });
@@ -899,7 +975,7 @@ describe('firestore.rules', function () {
       await allowed(updateDoc(productRef(db.admin, 'p1'), { archived: false, ...stamp() }));
     });
 
-    it('denies customers changing an SKU', async function () {
+    it('denies shoppers changing an SKU', async function () {
       await denied(updateDoc(productRef(db.alice, 'p2'), { sku: 'MINE', ...stamp(UID.alice) }));
     });
 
@@ -911,7 +987,7 @@ describe('firestore.rules', function () {
         batch.set(productRef(db.admin, `bulk${i}`), { ...largestProduct(`bulk${i}`), ...stamp() });
       }
       await allowed(batch.commit());
-      const count = await getCountFromServer(collection(db.admin, 'Products'));
+      const count = await getCountFromServer(collection(db.admin, B('Products')));
       assert.equal(count.data().count, 53);
     });
 
@@ -924,23 +1000,24 @@ describe('firestore.rules', function () {
     });
 
     it('allows 150 of the largest products in one request; the request size, not the rules, limits a batch', async function () {
-      // isAdmin() reads the admin's profile once per batch, so the rules
-      // accept batches of 500 (the Firestore maximum) as well; at about 20 KB
-      // per product, 150 products stay under the emulator's 4 MiB request
-      // limit (production allows 10 MiB). The app writes 50 per batch.
+      // adminCanWrite() reads the business and the admin's profile once per
+      // batch, so the rules accept batches of 500 (the Firestore maximum) as
+      // well; at about 20 KB per product, 150 products stay under the
+      // emulator's 4 MiB request limit (production allows 10 MiB). The app
+      // writes 50 per batch.
       const writes = Array.from({ length: 150 }, (_, i) => restWriteOf({
-        path: `Products/many${i}`,
+        path: B(`Products/many${i}`),
         fields: toRestFields({ ...largestProduct(`many${i}`), updatedBy: UID.admin }),
         serverTimeFields: ['updatedAt'],
       }));
-      await expectRestAllowed(restBatch({ uid: UID.admin, claims: ADMIN_CLAIMS, writes }));
+      await expectRestAllowed(restBatch({ uid: UID.admin, writes }));
 
       const small = Array.from({ length: 500 }, (_, i) => restWriteOf({
-        path: `Products/small${i}`,
+        path: B(`Products/small${i}`),
         fields: toRestFields({ ...productMap(`small${i}`), updatedBy: UID.admin }),
         serverTimeFields: ['updatedAt'],
       }));
-      await expectRestAllowed(restBatch({ uid: UID.admin, claims: ADMIN_CLAIMS, writes: small }));
+      await expectRestAllowed(restBatch({ uid: UID.admin, writes: small }));
     });
 
     it('denies a whole batch when one product in it is invalid', async function () {
@@ -954,7 +1031,7 @@ describe('firestore.rules', function () {
 
     it('allows Dart-typed values on the wire (price 999.0, discountedPrice 0.0, stock null)', async function () {
       await expectRestAllowed(restWrite({
-        uid: UID.admin, claims: ADMIN_CLAIMS, path: 'Products/dartp',
+        uid: UID.admin, path: B('Products/dartp'),
         fields: dartProductFields('dartp'), serverTimeFields: ['updatedAt'],
       }));
     });
@@ -984,7 +1061,7 @@ describe('firestore.rules', function () {
     });
 
     it('allows the dashboard queries (category in use, newest 5, counts)', async function () {
-      const products = collection(db.admin, 'Products');
+      const products = collection(db.admin, B('Products'));
       await allowed(getDocs(query(products, where('categoryId', '==', 'men'), limit(1))));
       await allowed(getDocs(query(products, orderBy('createdDate', 'desc'), limit(5))));
       const total = await allowed(getCountFromServer(products));
@@ -1032,7 +1109,7 @@ describe('firestore.rules', function () {
         // Same payload over REST, where the emulator says why it refused: the
         // rule itself, not the expression limit.
         await expectRestDenied(restWrite({
-          uid: UID.admin, claims: ADMIN_CLAIMS, path: 'Products/badp',
+          uid: UID.admin, path: B('Products/badp'),
           fields: toRestFields({ ...productMap('badp'), ...overrides, updatedBy: UID.admin }),
           serverTimeFields: ['updatedAt'],
         }));
@@ -1041,7 +1118,7 @@ describe('firestore.rules', function () {
 
     it('denies salesNumber sent as doubleValue 20.0 (Dart double.parse)', async function () {
       await expectRestDenied(restWrite({
-        uid: UID.admin, claims: ADMIN_CLAIMS, path: 'Products/dartbad',
+        uid: UID.admin, path: B('Products/dartbad'),
         fields: dartProductFields('dartbad', { salesNumber: v.dbl(20) }), serverTimeFields: ['updatedAt'],
       }));
     });
@@ -1080,23 +1157,23 @@ describe('firestore.rules', function () {
       await denied(updateDoc(productRef(db.admin, 'p2'), { archived: true }));
     });
 
-    it('denies customers and visitors writing Products', async function () {
+    it('denies shoppers and visitors writing Products', async function () {
       await denied(setDoc(productRef(db.alice, 'newp'), { ...productMap('newp'), ...stamp(UID.alice) }));
       await denied(updateDoc(productRef(db.alice, 'p1'), { price: 1, ...stamp(UID.alice) }));
       await denied(deleteDoc(productRef(db.alice, 'p1')));
       await denied(setDoc(productRef(db.anon, 'newp'), productMap('newp')));
     });
 
-    it('denies a claim-only admin and a role-mirror-only user writing Products', async function () {
+    it('denies a claim-only user writing Products; allows a role-only admin (claims are ignored)', async function () {
       await denied(setDoc(productRef(db.claimOnly, 'newp'), { ...productMap('newp'), ...stamp(UID.claimOnly) }));
       await denied(deleteDoc(productRef(db.claimOnly, 'p1')));
-      await denied(setDoc(productRef(db.roleOnly, 'newp'), { ...productMap('newp'), ...stamp(UID.roleOnly) }));
+      await allowed(setDoc(productRef(db.roleOnly, 'newp'), { ...productMap('newp'), ...stamp(UID.roleOnly) }));
     });
   });
 
   // ===========================================================================
   describe('Categories: admin writes', function () {
-    const categoryRef = (fs, id) => doc(fs, `Categories/${id}`);
+    const categoryRef = (fs, id) => doc(fs, B(`Categories/${id}`));
     const category = (slug, overrides = {}) => ({
       categoryId: slug, title: 'Kids', image: `https://picsum.photos/seed/${slug}/600/600`, ...overrides,
     });
@@ -1147,7 +1224,7 @@ describe('firestore.rules', function () {
       await denied(setDoc(categoryRef(db.admin, 'kids'), { ...category('kids'), sortOrder: 1, ...stamp() }));
     });
 
-    it('denies customers, visitors and claim-only admins writing Categories', async function () {
+    it('denies shoppers, visitors and claim-only users writing Categories', async function () {
       await denied(setDoc(categoryRef(db.alice, 'kids'), { ...category('kids'), ...stamp(UID.alice) }));
       await denied(updateDoc(categoryRef(db.alice, 'men'), { title: 'X', ...stamp(UID.alice) }));
       await denied(deleteDoc(categoryRef(db.alice, 'men')));
@@ -1158,7 +1235,7 @@ describe('firestore.rules', function () {
 
   // ===========================================================================
   describe('Banners: public read, admin writes', function () {
-    const bannerRef = (fs, id) => doc(fs, `Banners/${id}`);
+    const bannerRef = (fs, id) => doc(fs, B(`Banners/${id}`));
     const banner = (id, overrides = {}) => ({
       bannerId: id,
       title: 'Summer Collection',
@@ -1171,11 +1248,11 @@ describe('firestore.rules', function () {
       ...overrides,
     });
 
-    it('lets visitors and customers read banners', async function () {
+    it('lets visitors and shoppers read banners', async function () {
       await testEnv.withSecurityRulesDisabled(async (context) => {
-        await setDoc(doc(context.firestore(), 'Banners/seeded'), banner('seeded'));
+        await setDoc(doc(context.firestore(), B('Banners/seeded')), banner('seeded'));
       });
-      await allowed(getDocs(collection(db.anon, 'Banners')));
+      await allowed(getDocs(collection(db.anon, B('Banners'))));
       await allowed(getDoc(bannerRef(db.alice, 'seeded')));
     });
 
@@ -1216,12 +1293,12 @@ describe('firestore.rules', function () {
       await denied(setDoc(bannerRef(db.admin, 'b4'), banner('b4')));
     });
 
-    it('denies customers, visitors and claim-only admins writing Banners', async function () {
+    it('denies shoppers, visitors and claim-only users writing Banners', async function () {
       await denied(setDoc(bannerRef(db.alice, 'b5'), { ...banner('b5'), ...stamp(UID.alice) }));
       await denied(setDoc(bannerRef(db.anon, 'b5'), banner('b5')));
       await denied(setDoc(bannerRef(db.claimOnly, 'b5'), { ...banner('b5'), ...stamp(UID.claimOnly) }));
       await testEnv.withSecurityRulesDisabled(async (context) => {
-        await setDoc(doc(context.firestore(), 'Banners/keep'), banner('keep'));
+        await setDoc(doc(context.firestore(), B('Banners/keep')), banner('keep'));
       });
       await denied(deleteDoc(bannerRef(db.alice, 'keep')));
     });
@@ -1229,38 +1306,39 @@ describe('firestore.rules', function () {
 
   // ===========================================================================
   describe('Ages, audit collections and unknown paths', function () {
-    it('denies customers and admins writing Ages (console only)', async function () {
+    it('denies shoppers and admins writing Ages (console only)', async function () {
       await denied(setDoc(doc(db.alice, 'Ages/a3'), { value: '35-44' }));
       await denied(setDoc(doc(db.admin, 'Ages/a3'), { value: '35-44' }));
       await denied(deleteDoc(doc(db.admin, 'Ages/a1')));
     });
 
-    it('allows admins to read OrderAudits and AdminAuditLog', async function () {
-      await allowed(getDoc(doc(db.admin, `OrderAudits/${ORDER.placed}`)));
-      await allowed(getDocs(collection(db.admin, 'OrderAudits')));
-      await allowed(getDocs(collection(db.admin, 'AdminAuditLog')));
+    it('allows admins to read OrderAudits and the business AuditLog', async function () {
+      await allowed(getDoc(doc(db.admin, B('OrderAudits/x1'))));
+      await allowed(getDocs(collection(db.admin, B('OrderAudits'))));
+      await allowed(getDocs(collection(db.admin, B('AuditLog'))));
     });
 
-    it('denies customers reading OrderAudits and AdminAuditLog', async function () {
-      await denied(getDoc(doc(db.alice, `OrderAudits/${ORDER.placed}`)));
-      await denied(getDocs(collection(db.alice, 'AdminAuditLog')));
+    it('denies shoppers reading OrderAudits and the AuditLog', async function () {
+      await denied(getDoc(doc(db.alice, B('OrderAudits/x1'))));
+      await denied(getDocs(collection(db.alice, B('AuditLog'))));
     });
 
-    it('denies any app writing OrderAudits or AdminAuditLog (Cloud Functions only)', async function () {
-      await denied(setDoc(doc(db.admin, 'OrderAudits/x'), { match: true }));
-      await denied(setDoc(doc(db.admin, 'AdminAuditLog/x'), { action: 'fake' }));
-      await denied(setDoc(doc(db.alice, 'AdminAuditLog/x'), { action: 'fake' }));
+    it('denies any app writing OrderAudits (server code only) and shoppers writing AuditLog', async function () {
+      await denied(setDoc(doc(db.admin, B('OrderAudits/x')), { match: true }));
+      await denied(setDoc(doc(db.alice, B('AuditLog/x')), { action: 'fake' }));
     });
 
     it('denies reads and writes on paths without a rule', async function () {
       await denied(setDoc(doc(db.admin, 'Secrets/x'), { value: 1 }));
       await denied(getDoc(doc(db.admin, 'Secrets/x')));
       await denied(getDoc(doc(db.anon, 'Secrets/x')));
+      await denied(setDoc(doc(db.admin, B('Secrets/x')), { value: 1 }));
+      await denied(getDoc(doc(db.admin, B('KeyAttempts/x'))));
     });
 
-    it('denies a customer writing an unlisted subcollection of their own profile', async function () {
-      await denied(setDoc(doc(db.alice, `Users/${UID.alice}/Addresses/home`), { line1: '12 MG Road' }));
-      await denied(getDoc(doc(db.alice, `Users/${UID.alice}/Addresses/home`)));
+    it('denies a shopper writing an unlisted subcollection of their own profile', async function () {
+      await denied(setDoc(doc(db.alice, B(`Users/${UID.alice}/Addresses/home`)), { line1: '12 MG Road' }));
+      await denied(getDoc(doc(db.alice, B(`Users/${UID.alice}/Addresses/home`))));
     });
   });
 });

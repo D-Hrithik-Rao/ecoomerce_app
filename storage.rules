@@ -1,47 +1,62 @@
 rules_version = '2';
 
 // =============================================================================
-//  Babli Fashions - Cloud Storage security rules
+//  Multi-business platform - Cloud Storage security rules
 // =============================================================================
 //
-//  - Product and category images are public to view (the shop shows them to
-//    everyone), but only admins can list folders, upload, replace or delete.
+//  NOTE: v1 runs on the free Spark plan and stores images on Cloudinary
+//  (folder businesses/{bid}/...). Firebase Storage is not used; these rules
+//  are kept correct for a later move to Blaze.
+//
+//  - Images live in Businesses/{bid}/{Products|Categories|Banners}/Images/**.
+//    Anyone can view them (the shop shows them to everyone); only admins of
+//    that business can list folders, and only while the business is active
+//    (not locked) can they upload, replace or delete.
+//  - Admin = the same check as firestore.rules, from Firestore documents (no
+//    custom claims): the token's tenant equals Businesses/{bid}.tenantId and
+//    Businesses/{bid}/Users/{uid}.role == 'admin'. That costs two
+//    firestore.get() calls per request and revokes access immediately.
+//    On the first deploy the Firebase CLI asks to grant Storage read access
+//    to Firestore; accept it, or admin uploads will be refused.
 //  - Uploads must be JPEG, PNG, WebP or GIF images under 5 MB. SVG is refused
 //    (it can contain scripts) and so is HEIC (phones cannot always display it).
 //    The uploader must set the content type explicitly, for example
 //    SettableMetadata(contentType: 'image/jpeg').
+//  - Legacy single-store folders (Products/Images, Categories/Images,
+//    Banners/Images) stay viewable, because migrated products may still link
+//    to them, but nobody can list or change them any more.
 //  - Everything else in the bucket is denied.
 //
-//  Admin = the custom claim `admin: true` in the ID token, set only by server
-//  code (Admin SDK). Storage cannot see the Firestore `role` mirror unless the
-//  optional variant below is enabled, so a revoked admin keeps image access
-//  until their ID token expires (at most one hour). Product, category, user
-//  and order data are protected by firestore.rules, which revoke immediately.
-//
-//  OPTIONAL hardening: replace isAdmin() with the commented version below. It
-//  also requires Users/{uid}.role == 'admin' in Firestore (immediate
-//  revocation). On the first deploy the Firebase CLI asks to grant Storage
-//  read access to Firestore; accept it, or admin uploads will be refused.
-//
 //  DEPLOY (manual, after the emulator tests pass):
-//    firebase deploy --only storage --project hrecom-cf66a
+//    firebase deploy --only storage --project <id>
 // =============================================================================
 
 service firebase.storage {
   match /b/{bucket}/o {
 
-    function isAdmin() {
-      return request.auth != null
-        && request.auth.token.get('admin', false) == true;
+    function imageKind(kind) {
+      return kind in ['Products', 'Categories', 'Banners'];
     }
 
-    // Optional hardened version (see the header):
-    // function isAdmin() {
-    //   return request.auth != null
-    //     && request.auth.token.get('admin', false) == true
-    //     && firestore.exists(/databases/(default)/documents/Users/$(request.auth.uid))
-    //     && firestore.get(/databases/(default)/documents/Users/$(request.auth.uid)).data.get('role', '') == 'admin';
-    // }
+    // `business` is the Businesses/{bid} document data (one firestore.get).
+    function adminOf(bid, business) {
+      return request.auth.token.firebase.get('tenant', '') == business.tenantId
+        && firestore.get(/databases/(default)/documents/Businesses/$(bid)/Users/$(request.auth.uid)).data.get('role', '') == 'admin';
+    }
+
+    function isBusinessAdmin(bid) {
+      return request.auth != null
+        && adminOf(bid, firestore.get(/databases/(default)/documents/Businesses/$(bid)).data);
+    }
+
+    function businessAdminCanWrite(bid) {
+      return request.auth != null
+        && activeAdminOf(bid, firestore.get(/databases/(default)/documents/Businesses/$(bid)).data);
+    }
+
+    function activeAdminOf(bid, business) {
+      return business.get('status', 'active') == 'active' && adminOf(bid, business);
+    }
 
     // request.resource is the file being uploaded (it does not exist on delete).
     function isValidImageUpload() {
@@ -50,27 +65,27 @@ service firebase.storage {
         && request.resource.contentType.matches('image/(jpeg|png|webp|gif)');
     }
 
-    // Product images: Products/Images/{productId}/{fileName}
-    match /Products/Images/{allPaths=**} {
-      allow get: if true;                                    // public product images
-      allow list: if isAdmin();                              // no public folder listing
-      allow create, update: if isAdmin() && isValidImageUpload();
-      allow delete: if isAdmin();
+    // Businesses/{bid}/Products/Images/{productId}/{fileName}
+    // Businesses/{bid}/Categories/Images/{fileName}
+    // Businesses/{bid}/Banners/Images/{fileName}
+    match /Businesses/{bid}/{kind}/Images/{allPaths=**} {
+      allow get: if imageKind(kind);                                // public images
+      allow list: if imageKind(kind) && isBusinessAdmin(bid);       // no public folder listing
+      allow create, update: if imageKind(kind) && isValidImageUpload() && businessAdminCanWrite(bid);
+      allow delete: if imageKind(kind) && businessAdminCanWrite(bid);
     }
 
-    // Category images: Categories/Images/{fileName}
-    match /Banners/Images/{allPaths=**} {
+    // Legacy single-store folders: view only.
+    match /Products/Images/{allPaths=**} {
       allow get: if true;
-      allow list: if isAdmin();
-      allow create, update: if isAdmin() && isValidImageUpload();
-      allow delete: if isAdmin();
     }
 
     match /Categories/Images/{allPaths=**} {
       allow get: if true;
-      allow list: if isAdmin();
-      allow create, update: if isAdmin() && isValidImageUpload();
-      allow delete: if isAdmin();
+    }
+
+    match /Banners/Images/{allPaths=**} {
+      allow get: if true;
     }
 
     // Anything not matched above is denied.

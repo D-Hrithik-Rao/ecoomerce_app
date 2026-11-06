@@ -48,8 +48,8 @@ if (!projectId.startsWith('demo-')) {
 }
 
 const SPECS = {
-  firestore: 'test/firestore.rules.test.mjs',
-  storage: 'test/storage.rules.test.mjs',
+  firestore: ['test/firestore.rules.test.mjs', 'test/firestore.platform.test.mjs'],
+  storage: ['test/storage.rules.test.mjs'],
 };
 
 const only = (process.argv[2] || 'firestore,storage').split(',').map((s) => s.trim()).filter(Boolean);
@@ -101,7 +101,7 @@ function leftoverEmulatorJvms(cliPid) {
 
 // The CLI runs the test command through a shell; quote paths with spaces.
 const quote = (s) => (/[\s"]/.test(s) ? `"${s.replace(/"/g, '\\"')}"` : s);
-const testCommand = [process.execPath, mochaBin, ...only.map((e) => SPECS[e])].map(quote).join(' ');
+const testCommand = [process.execPath, mochaBin, ...only.flatMap((e) => SPECS[e])].map(quote).join(' ');
 
 const env = { ...process.env, RULES_TEST_PROJECT: projectId };
 if (!env.JAVA_TOOL_OPTIONS) env.JAVA_TOOL_OPTIONS = '-Xmx512m';

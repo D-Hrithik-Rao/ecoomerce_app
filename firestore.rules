@@ -1,7 +1,7 @@
 rules_version = '2';
 
 // =============================================================================
-//  Babli Fashions - Cloud Firestore security rules
+//  Multi-business platform (v1, free Spark plan) - Cloud Firestore security rules
 // =============================================================================
 //
 //  HOW TO READ THIS FILE
@@ -9,41 +9,79 @@ rules_version = '2';
 //  - `read` means get (one document) + list (queries and count()).
 //    `write` means create + update + delete.
 //  - Rules are not filters: a query is refused unless EVERY document it could
-//    return is readable. That is why the catalog is readable without conditions.
+//    return is readable. That is why the catalog is readable without conditions
+//    and why a shopper's order query must filter on `userId == <own uid>`.
 //  - When several `allow` lines match, access is granted if ANY of them is true.
 //    Never add a broad `match /{document=**} { allow read, write: ... }` block
 //    (for example the console's "test mode" rule): it would reopen everything.
+//    There is no `{path=**}` rule at all: a collection-group query would cut
+//    across businesses, so every business is read through its own path.
+//
+//  SPARK MODE (MULTI_BUSINESS_SPEC.md section 0)
+//  - No Cloud Functions are deployed. Every write the spec once gave to a
+//    function is a client write by the authorised person, checked here: only
+//    the listed fields, correct types, `...By == request.auth.uid` and
+//    timestamps equal to the server time (FieldValue.serverTimestamp()).
+//  - Only the local Admin SDK tool (tool/admin) writes PlatformAdmins and
+//    Tenants. The Admin SDK bypasses these rules.
+//  - Roles come from documents. Custom claims (`admin`, `bid`, `sa`) are
+//    IGNORED, so an old `admin: true` claim grants nothing.
+//
+//  DATA LAYOUT
+//  - Platform level: PlatformAdmins, PlatformSettings/{branding|defaults},
+//    IntegrationCatalog, Tenants, PlatformAuditLog, PlatformCounters, Ages.
+//  - One business: Businesses/{bid} and everything below it (catalog, users,
+//    orders, admins, licence keys, AMC, integrations, audit log).
+//  - Legacy root paths of the single-store app (Products, Categories,
+//    Banners, Users/**, OrderAudits, AdminAuditLog) are read-only for the old
+//    admin check until the Babli migration is verified; no client writes.
 //
 //  WHO IS WHO
-//  - Visitor:  not signed in. Can only browse the catalog (Products,
-//              Categories) and read the age ranges shown on the signup screen.
-//  - Customer: any signed-in user. Can read and write only their own profile,
-//              cart, favorites and orders, within the limits below.
-//  - Admin:    a signed-in user with BOTH
-//                1. the custom claim `admin: true` in their ID token (only
-//                   server code using the Firebase Admin SDK can set it), and
-//                2. `role: 'admin'` on their own Users/{uid} document (only
-//                   server code can write `role`; no app can).
-//              Removing either one revokes admin access at once, even though an
-//              ID token keeps its claims for up to an hour.
+//  - Visitor:     not signed in. Can browse a business's catalog, banners,
+//                 public profile and store settings, the platform branding
+//                 and the age ranges.
+//  - Tenant:      every business has an Identity Platform tenant
+//                 (Businesses/{bid}.tenantId). A token's tenant is
+//                 request.auth.token.firebase.tenant, absent for project-pool
+//                 users, so it is read as `.get('tenant', '')`. tenantId ''
+//                 means the project pool (legacy Babli only). A user acts on a
+//                 business only when the token's tenant equals its tenantId.
+//  - Shopper:     signed in to the business's tenant. Own profile, cart,
+//                 favorites and orders only.
+//  - Admin:       a user of the business's tenant whose own
+//                 Businesses/{bid}/Users/{uid} document has role == 'admin'.
+//                 `role` is set to 'admin' only by licence-key activation (one
+//                 batched write, see AdminKeys) and cleared only by the Super
+//                 Admin. Admins have equal rights; none can promote anyone.
+//                 Admin writes need the business to be active (not locked).
+//  - Super Admin: a project-pool user (no tenant) with
+//                 PlatformAdmins/{uid}.active == true. Manages businesses,
+//                 keys, AMC and integration access. Can NOT read shoppers'
+//                 profiles, carts, favorites or orders, and can not activate
+//                 an admin key on the project pool.
 //
-//  ACCOUNT STATUS (Users/{uid}.accountStatus, changed by admins only)
+//  ACCOUNT STATUS (Businesses/{bid}/Users/{uid}.accountStatus, set by admins)
 //  - active      (also when the field or the whole profile is missing)
 //                Full access.
 //  - restricted  Can browse and use the cart and favorites, cannot order.
 //  - disabled    Cannot write cart, favorites or orders.
-//  - deleted     Tombstone written by the deleteUserAccount Cloud Function.
-//                Treated like disabled, and no app can change it.
+//  - deleted     Tombstone written by server code. Treated like disabled, and
+//                no app can change it.
 //  Any other value is treated as blocked.
 //
-//  ADMIN WRITES must include `updatedAt: FieldValue.serverTimestamp()` and
-//  `updatedBy: <the admin's uid>` so every change records who made it and when.
+//  LOCKS (Businesses/{bid}.status / lockMode, set by the Super Admin)
+//  - status 'active', lockMode ''      Normal.
+//  - status 'locked', lockMode 'admin' Admin writes are refused (reads still
+//                                      work); the store keeps selling.
+//  - status 'locked', lockMode 'all'   Admin writes AND new orders are refused.
 //
-//  Cloud Functions and the tool/admin scripts use the Admin SDK, which bypasses
-//  these rules. They are trusted server code and must do their own checks.
+//  STAMPS: admin and Super Admin writes carry
+//  `updatedAt: FieldValue.serverTimestamp()` and `updatedBy: <own uid>`
+//  (stampedByAdmin), new records `createdAt`/`createdBy` the same way, so
+//  every change records who made it and when.
 //
 //  DEPLOY (manual, after the emulator tests pass):
-//    firebase deploy --only firestore:rules --project hrecom-cf66a
+//    firebase deploy --only firestore:rules,firestore:indexes --project <id>
 //  This replaces the whole ruleset in the Firebase console, test mode included.
 //  Tests: cd firebase_tests && npm install && npm test
 // =============================================================================
@@ -52,55 +90,131 @@ service cloud.firestore {
   match /databases/{database}/documents {
 
     // -------------------------------------------------------------------------
-    //  Who is asking
+    //  Who is asking (helper names are fixed by MULTI_BUSINESS_SPEC.md 4)
     // -------------------------------------------------------------------------
 
     function isSignedIn() {
       return request.auth != null;
     }
 
-    function isOwner(userId) {
-      return isSignedIn() && request.auth.uid == userId;
+    function bizPath(bid) {
+      return /databases/$(database)/documents/Businesses/$(bid);
     }
 
-    function userDoc(userId) {
-      return /databases/$(database)/documents/Users/$(userId);
+    function bizUserPath(bid, uid) {
+      return /databases/$(database)/documents/Businesses/$(bid)/Users/$(uid);
     }
 
-    // The claim is checked first, so requests from customers never trigger the
-    // extra document read.
-    function isAdmin() {
+    function bizAdminPath(bid, uid) {
+      return /databases/$(database)/documents/Businesses/$(bid)/Admins/$(uid);
+    }
+
+    function adminKeyPath(bid, keyId) {
+      return /databases/$(database)/documents/Businesses/$(bid)/AdminKeys/$(keyId);
+    }
+
+    function platformAdminPath(uid) {
+      return /databases/$(database)/documents/PlatformAdmins/$(uid);
+    }
+
+    // '' for project-pool users (Super Admin, legacy Babli).
+    function tenantOfToken() {
+      return request.auth.token.firebase.get('tenant', '');
+    }
+
+    // The business document. A missing business denies everything that
+    // depends on it.
+    function biz(bid) {
+      return get(bizPath(bid)).data;
+    }
+
+    function inTenant(bid) {
+      return isSignedIn() && tenantOfToken() == biz(bid).tenantId;
+    }
+
+    function isUser(bid, uid) {
+      return isSignedIn() && request.auth.uid == uid && inTenant(bid);
+    }
+
+    // Spark mode: no claim condition (section 0), the Users role decides.
+    function isAdmin(bid) {
+      return inTenant(bid)
+        && exists(bizUserPath(bid, request.auth.uid))
+        && get(bizUserPath(bid, request.auth.uid)).data.get('role', '') == 'admin';
+    }
+
+    // Same check on the state AFTER the write (used by audit entries, so the
+    // key-activation batch can log itself).
+    function isAdminAfter(bid) {
+      return inTenant(bid)
+        && existsAfter(bizUserPath(bid, request.auth.uid))
+        && getAfter(bizUserPath(bid, request.auth.uid)).data.get('role', '') == 'admin';
+    }
+
+    function adminCanWrite(bid) {
+      return isAdmin(bid) && biz(bid).get('status', 'active') == 'active';
+    }
+
+    function storeOpen(bid) {
+      return !(biz(bid).get('status', 'active') == 'locked' && biz(bid).get('lockMode', '') == 'all');
+    }
+
+    function isSuperAdmin() {
       return isSignedIn()
-        && request.auth.token.get('admin', false) == true
-        && exists(userDoc(request.auth.uid))
-        && get(userDoc(request.auth.uid)).data.get('role', '') == 'admin';
+        && tenantOfToken() == ''
+        && exists(platformAdminPath(request.auth.uid))
+        && get(platformAdminPath(request.auth.uid)).data.get('active', false) == true;
+    }
+
+    // A Super Admin account may not become a business admin of the project
+    // pool (it would then read that business's shoppers).
+    function notPlatformAdmin() {
+      return tenantOfToken() != '' || !exists(platformAdminPath(request.auth.uid));
     }
 
     // A missing profile document or a missing field counts as 'active', so a
-    // customer whose signup profile write failed is not locked out.
-    function accountStatus(userId) {
-      return exists(userDoc(userId))
-        ? get(userDoc(userId)).data.get('accountStatus', 'active')
+    // shopper whose signup profile write failed is not locked out.
+    function accountStatus(bid, userId) {
+      return exists(bizUserPath(bid, userId))
+        ? get(bizUserPath(bid, userId)).data.get('accountStatus', 'active')
         : 'active';
     }
 
     // Allow-lists: unknown values ('deleted', typos) are refused.
-    function canUseCart(userId) {          // Cart and Favorites
-      return accountStatus(userId) in ['active', 'restricted'];
+    function canUseCart(bid, userId) {     // Cart and Favorites
+      return accountStatus(bid, userId) in ['active', 'restricted'];
     }
 
-    function canPlaceOrder(userId) {       // Orders
-      return accountStatus(userId) == 'active';
+    function canPlaceOrder(bid, userId) {  // Orders
+      return accountStatus(bid, userId) == 'active';
     }
 
-    // Admin writes must record when (server time) and who.
+    // Admin and Super Admin writes must record when (server time) and who.
     function stampedByAdmin(data) {
       return data.updatedAt == request.time
         && data.updatedBy == request.auth.uid;
     }
 
+    function createdNow(data) {
+      return data.createdAt == request.time
+        && data.createdBy == request.auth.uid;
+    }
+
+    function creationUnchanged() {
+      return request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.createdBy == resource.data.createdBy;
+    }
+
+    // Small field checks.
+    function text(v, min, max)   { return v is string && v.size() >= min && v.size() <= max; }
+    function optText(m, k, max)  { return m.get(k, '') is string && m.get(k, '').size() <= max; }
+    function urlOrEmpty(v)       { return v is string && v.size() <= 2048 && (v == '' || v.matches('https://.+')); }
+    function optUrl(m, k)        { return urlOrEmpty(m.get(k, '')); }
+    function money(v)            { return v is number && v >= 0 && v <= 10000000; }
+    function isoDate(v)          { return v is string && v.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'); }
+
     // -------------------------------------------------------------------------
-    //  Users/{uid} - customer profile
+    //  Users - shopper profile (Businesses/{bid}/Users/{uid})
     // -------------------------------------------------------------------------
 
     function validName(v)   { return v is string && v.size() <= 256; }
@@ -111,9 +225,9 @@ service cloud.firestore {
     // {firstName, lastName, email, gender, age, image: null, userId}.
     // Kept permissive within those types: signup creates the sign-in account
     // first, so refusing this write would leave an account without a profile.
-    // `role` and `accountStatus` can never be written by the customer.
+    // `role` and `accountStatus` can never be written by the shopper.
     // The profile email must be the account's own sign-in email (admins see
-    // it as the customer's identity), and the image must be empty: the app
+    // it as the shopper's identity), and the image must be empty: the app
     // never sets one, and an arbitrary URL shown to admins could be used as a
     // tracking pixel.
     function validSignup(userId) {
@@ -131,7 +245,7 @@ service cloud.firestore {
         && d.userId == userId;
     }
 
-    // A customer may only change their name, gender and age (no app screen does
+    // A shopper may only change their name, gender and age (no app screen does
     // this today). Never: email, userId, image, role, accountStatus.
     function validOwnerProfileUpdate() {
       let after = request.resource.data;
@@ -148,9 +262,9 @@ service cloud.firestore {
     // Only the fields being changed are checked, so older profiles with
     // incomplete data can still be edited or restricted.
     // - accountStatus: only 'active', 'restricted' or 'disabled' ('deleted' is
-    //   written by the deleteUserAccount Cloud Function only).
+    //   written by server code only).
     // - No status change on your own account or on another admin (prevents
-    //   lock-outs; demote the admin through setAdminRole first).
+    //   lock-outs; the Super Admin removes an admin first).
     // - Deleted-account tombstones cannot be edited.
     // - `role`, `email`, `userId` and `image` can never be changed here.
     function validAdminUserUpdate(userId) {
@@ -171,6 +285,39 @@ service cloud.firestore {
         && (!changed.hasAny(['statusReason'])
             || (after.statusReason is string && after.statusReason.size() <= 500))
         && stampedByAdmin(after);
+    }
+
+    // True when THIS write consumes licence key `keyId` for the caller: the
+    // key was unused before the batch and is used by the caller after it.
+    function keyConsumedNowBy(bid, keyId) {
+      return keyId is string && keyId.matches('^[0-9a-f]{64}$')
+        && get(adminKeyPath(bid, keyId)).data.status == 'unused'
+        && getAfter(adminKeyPath(bid, keyId)).data.status == 'used'
+        && getAfter(adminKeyPath(bid, keyId)).data.usedBy == request.auth.uid;
+    }
+
+    // Key activation, step 2: the user's own role becomes 'admin', only in the
+    // batch that consumes a key (found through the Admins record of step 3).
+    function validKeyActivationRoleUpdate(bid, userId) {
+      let before = resource.data;
+      let after = request.resource.data;
+      return after.diff(before).affectedKeys().hasOnly(['role'])
+        && after.role == 'admin'
+        && before.get('accountStatus', 'active') == 'active'
+        && existsAfter(bizAdminPath(bid, userId))
+        && keyConsumedNowBy(bid, getAfter(bizAdminPath(bid, userId)).data.keyId);
+    }
+
+    // Super Admin removes an admin: role 'admin' -> '' and nothing else, in
+    // the same batch that marks Admins/{uid} removed.
+    function validAdminRemovalRoleUpdate(bid, userId) {
+      let before = resource.data;
+      let after = request.resource.data;
+      return after.diff(before).affectedKeys().hasOnly(['role'])
+        && after.role == ''
+        && before.get('role', '') == 'admin'
+        && exists(bizAdminPath(bid, userId))
+        && getAfter(bizAdminPath(bid, userId)).data.status == 'removed';
     }
 
     // -------------------------------------------------------------------------
@@ -210,28 +357,58 @@ service cloud.firestore {
     }
 
     // -------------------------------------------------------------------------
-    //  Users/{uid}/Orders/{id}
+    //  Businesses/{bid}/Orders/{orderId}
     // -------------------------------------------------------------------------
 
-    // Checkout writes exactly {products, createdDate, itemCount, totalPrice,
-    // shippingAddress}. The customer can NOT set status, code, orderStatus or
-    // anything else. Totals are reported by the app and are not verified here
-    // (the onOrderCreated Cloud Function compares them with the catalog).
-    function validNewOrder() {
+    // Checkout writes today's 5 keys {products, createdDate, itemCount,
+    // totalPrice, shippingAddress}, the 5 business keys {userId, businessId,
+    // paymentMethod, shippingFee, codCharge} and, with no Cloud Function to
+    // stamp them, {code, status, orderStatus, createdAt}:
+    // - code: the first 8 characters of the order id, upper case
+    // - status: 'placed'
+    // - orderStatus: OrderStageFlow.initialTimeline() (4 steps, only the
+    //   first done; dates are Timestamps from the device)
+    // - createdAt: FieldValue.serverTimestamp()
+    // totalPrice is the item subtotal; grand total = totalPrice + shippingFee
+    // + codCharge. Amounts are reported by the app and not re-priced here
+    // (no price audit in v1).
+    function validNewOrder(bid, orderId) {
       let d = request.resource.data;
-      return d.keys().hasAll(['products', 'createdDate', 'itemCount', 'totalPrice', 'shippingAddress'])
-        && d.keys().hasOnly(['products', 'createdDate', 'itemCount', 'totalPrice', 'shippingAddress'])
+      return d.keys().hasAll(['products', 'createdDate', 'itemCount', 'totalPrice', 'shippingAddress',
+                              'userId', 'businessId', 'paymentMethod', 'shippingFee', 'codCharge',
+                              'code', 'status', 'orderStatus', 'createdAt'])
+        && d.keys().hasOnly(['products', 'createdDate', 'itemCount', 'totalPrice', 'shippingAddress',
+                             'userId', 'businessId', 'paymentMethod', 'shippingFee', 'codCharge',
+                             'code', 'status', 'orderStatus', 'createdAt'])
         && d.products is list && d.products.size() >= 1 && d.products.size() <= 200
         && d.itemCount is int && d.itemCount == d.products.size()
         && d.totalPrice is number && d.totalPrice >= 0
         && d.createdDate is string && d.createdDate.size() <= 64
-        && d.shippingAddress is string && d.shippingAddress.size() <= 5000;   // may be ''
+        && d.shippingAddress is string && d.shippingAddress.size() <= 5000   // may be ''
+        && d.userId == request.auth.uid
+        && d.businessId == bid
+        && d.paymentMethod == 'cod'
+        && d.shippingFee is number && d.shippingFee >= 0 && d.shippingFee <= 100000
+        && d.codCharge is number && d.codCharge >= 0 && d.codCharge <= 100000
+        && d.code == expectedOrderCode(orderId)
+        && d.status == 'placed'
+        && validInitialTimeline(d.orderStatus)
+        && d.createdAt == request.time;
+    }
+
+    // Cash on delivery must be allowed by the Super Admin and switched on by
+    // an admin of the business.
+    function codEnabled(bid) {
+      let cod = /databases/$(database)/documents/Businesses/$(bid)/Integrations/cod;
+      return exists(cod)
+        && get(cod).data.get('allowed', false) == true
+        && get(cod).data.get('enabled', false) == true;
     }
 
     // Order life cycle (same as OrderStageFlow in the app):
     //   placed -> confirmed -> shipped -> delivered
     //   placed or confirmed -> cancelled
-    // Orders created by the app have no `status` yet; they count as 'placed'.
+    // Migrated orders may have no `status` yet; they count as 'placed'.
     // Nothing moves backwards, and delivered/cancelled orders are final.
     function validTransition(from, to) {
       return (from == 'placed' && to in ['confirmed', 'cancelled'])
@@ -239,7 +416,7 @@ service cloud.firestore {
         || (from == 'shipped' && to == 'delivered');
     }
 
-    // One step of the customer-visible timeline. Every step, including steps
+    // One step of the shopper-visible timeline. Every step, including steps
     // not reached yet, needs a Timestamp: the order detail screen shows a date
     // for each one.
     function validStep(s) {
@@ -259,9 +436,17 @@ service cloud.firestore {
         && (t.size() < 6 || validStep(t[5]));
     }
 
-    // Short order code shown to customers: the first 8 characters of the order
-    // document id in upper case (the same value the app shows while the order
-    // has no code, and the value the Cloud Function stamps).
+    // OrderStageFlow.initialTimeline(): the four stages, only "placed" done.
+    function validInitialTimeline(t) {
+      return validTimeline(t) && t.size() == 4
+        && t[0].title == 'Order Placed' && t[0].done == true
+        && t[1].title == 'Order Confirmed' && t[1].done == false
+        && t[2].title == 'Shipped' && t[2].done == false
+        && t[3].title == 'Delivered' && t[3].done == false;
+    }
+
+    // Short order code shown to shoppers: the first 8 characters of the order
+    // document id in upper case (OrderStageFlow.codeFromOrderId).
     function expectedOrderCode(orderId) {
       return (orderId.size() > 8 ? orderId[0:8] : orderId).upper();
     }
@@ -271,7 +456,7 @@ service cloud.firestore {
     }
 
     // An order that already has a code keeps it forever. An order without one
-    // may get exactly its expected code.
+    // (migrated legacy order) may get exactly its expected code.
     function validOrderCode(orderId, before, after, changed) {
       return hasOrderCode(before)
         ? after.get('code', null) == before.code
@@ -288,8 +473,8 @@ service cloud.firestore {
     }
 
     // Admins can only move the status forward, and must rewrite the timeline
-    // with it so the customer sees the new stage. Items, prices, address and
-    // dates stay exactly as the customer placed them.
+    // with it so the shopper sees the new stage. Items, prices, address and
+    // dates stay exactly as the shopper placed them.
     function validAdminOrderUpdate(orderId) {
       let before = resource.data;
       let after = request.resource.data;
@@ -305,11 +490,11 @@ service cloud.firestore {
     }
 
     // -------------------------------------------------------------------------
-    //  Products/{productId} and Categories/{categoryId}
+    //  Products/{productId} and Categories/{categoryId} (per business)
     // -------------------------------------------------------------------------
-    // The customer app reads every product with strict types and shows
+    // The shopper app reads every product with strict types and shows
     // sizes[i], colors[i] and rgb[0..2] (and images[0] when there is one). One malformed product would
-    // break every product list for every customer, so admin writes are checked
+    // break every product list for every shopper, so admin writes are checked
     // field by field. Partial updates (archive, stock) are checked on the
     // resulting document.
     // Firestore evaluates at most 1000 expressions per request, so these checks
@@ -425,87 +610,696 @@ service cloud.firestore {
         && stampedByAdmin(d);
     }
 
+    // -------------------------------------------------------------------------
+    //  Businesses/{bid} and Public/profile (Super Admin)
+    // -------------------------------------------------------------------------
+
+    function validContact(m) {
+      return m is map && m.keys().hasOnly(['name', 'email', 'phone'])
+        && optText(m, 'name', 200) && optText(m, 'email', 320) && optText(m, 'phone', 32);
+    }
+
+    function validAddress(m) {
+      return m is map && m.keys().hasOnly(['line1', 'line2', 'city', 'state', 'stateCode', 'pin'])
+        && optText(m, 'line1', 200) && optText(m, 'line2', 200) && optText(m, 'city', 100)
+        && optText(m, 'state', 100) && optText(m, 'stateCode', 4) && optText(m, 'pin', 12);
+    }
+
+    function validBranding(m) {
+      return m is map && m.keys().hasOnly(['logoUrl', 'primaryColor'])
+        && optUrl(m, 'logoUrl') && optText(m, 'primaryColor', 32);
+    }
+
+    function validAmcSummary(m) {
+      return m is map && m.keys().hasOnly(['currentPeriodId', 'endDate', 'paymentStatus', 'state'])
+        && optText(m, 'currentPeriodId', 128)
+        && (m.get('endDate', '') == '' || isoDate(m.get('endDate', '')))
+        && m.get('paymentStatus', '') in ['unpaid', 'partial', 'paid', '']
+        && m.get('state', 'none') in ['ok', 'expiring', 'expired', 'none'];
+    }
+
+    // status 'active' has no lock mode; 'locked' needs a mode and a reason.
+    function validLock(d) {
+      return d.status in ['active', 'locked']
+        && d.lockMode in ['', 'admin', 'all']
+        && optText(d, 'lockReason', 500)
+        && (d.status == 'active'
+            ? d.lockMode == ''
+            : (d.lockMode in ['admin', 'all'] && d.get('lockReason', '').trim().size() >= 1));
+    }
+
+    // tenantId '' (the project pool) is reserved for the business that
+    // Tenants/_default (written by tool/admin) names, i.e. Babli. Checked on
+    // create and whenever tenantId changes.
+    function validTenantSlot(bid, d) {
+      return d.tenantId is string && d.tenantId.size() <= 128
+        && ((resource != null && resource.data.get('tenantId', null) == d.tenantId)
+            || d.tenantId != ''
+            || (exists(/databases/$(database)/documents/Tenants/_default)
+                && get(/databases/$(database)/documents/Tenants/_default).data.businessId == bid));
+    }
+
+    function validBusiness(bid) {
+      let d = request.resource.data;
+      return bid.matches('^[a-z][a-z0-9-]{2,29}$')
+        && d.keys().hasAll(['businessId', 'name', 'tenantId', 'status', 'lockMode',
+                            'createdAt', 'createdBy', 'updatedAt', 'updatedBy'])
+        && d.keys().hasOnly(['businessId', 'name', 'legalName', 'gstin', 'contact', 'address', 'branding',
+                             'tenantId', 'appIds', 'status', 'lockMode', 'lockReason', 'amc',
+                             'createdAt', 'createdBy', 'updatedAt', 'updatedBy'])
+        && d.businessId == bid
+        && text(d.name, 1, 100)
+        && optText(d, 'legalName', 200)
+        && optText(d, 'gstin', 15)
+        && (!('contact' in d) || validContact(d.contact))
+        && (!('address' in d) || validAddress(d.address))
+        && (!('branding' in d) || validBranding(d.branding))
+        && (!('appIds' in d) || (d.appIds is map && d.appIds.keys().hasOnly(['android']) && optText(d.appIds, 'android', 150)))
+        && (!('amc' in d) || validAmcSummary(d.amc))
+        && validLock(d)
+        && validTenantSlot(bid, d)
+        && stampedByAdmin(d);
+    }
+
+    // The public mirror must show the same status and lock mode as the
+    // business after the write; a lock change therefore writes both documents
+    // in one batch.
+    function profileMatchesBusiness(bid) {
+      let p = /databases/$(database)/documents/Businesses/$(bid)/Public/profile;
+      return existsAfter(p)
+        && getAfter(p).data.status == request.resource.data.status
+        && getAfter(p).data.lockMode == request.resource.data.lockMode;
+    }
+
+    function validPublicProfile(bid) {
+      let d = request.resource.data;
+      return d.keys().hasAll(['name', 'status', 'lockMode', 'updatedAt', 'updatedBy'])
+        && d.keys().hasOnly(['name', 'logoUrl', 'primaryColor', 'status', 'lockMode',
+                             'supportEmail', 'supportPhone', 'updatedAt', 'updatedBy'])
+        && text(d.name, 1, 100)
+        && optUrl(d, 'logoUrl')
+        && optText(d, 'primaryColor', 32)
+        && optText(d, 'supportEmail', 320)
+        && optText(d, 'supportPhone', 32)
+        && existsAfter(bizPath(bid))
+        && d.status == getAfter(bizPath(bid)).data.status
+        && d.lockMode == getAfter(bizPath(bid)).data.lockMode
+        && stampedByAdmin(d);
+    }
+
+    // Settings/store: shipping and contact details shown at checkout.
+    function validStoreSettings() {
+      let d = request.resource.data;
+      return d.keys().hasAll(['shippingFee', 'updatedAt', 'updatedBy'])
+        && d.keys().hasOnly(['shippingFee', 'freeShippingAbove', 'contactEmail', 'contactPhone',
+                             'updatedAt', 'updatedBy'])
+        && d.shippingFee is number && d.shippingFee >= 0 && d.shippingFee <= 100000
+        && (d.get('freeShippingAbove', null) == null || money(d.freeShippingAbove))
+        && optText(d, 'contactEmail', 320)
+        && optText(d, 'contactPhone', 32)
+        && stampedByAdmin(d);
+    }
+
+    // -------------------------------------------------------------------------
+    //  Admins, AdminKeys (licence-key activation)
+    // -------------------------------------------------------------------------
+    //  The Super Admin app generates a 16-character key, shows it once, and
+    //  stores only AdminKeys/{sha256 hex of the normalised key} (lower-case hex,
+    //  as Dart's `sha256.convert(utf8.encode(key)).toString()` prints it;
+    //  normalised = upper case without dashes or spaces).
+    //  Activation is ONE batched write by the signed-in user (own tenant, own
+    //  Users profile, business active):
+    //   1. AdminKeys/{hash}: status 'unused' -> 'used', usedBy = uid,
+    //      usedAt = server time, proof = the normalised key. The rules hash
+    //      the proof and compare it with the document id, and check the expiry
+    //      and the bound email.
+    //   2. Users/{uid}: role -> 'admin'.
+    //   3. Admins/{uid}: {uid, email, name, keyId, activatedAt, status: 'active'}.
+    //   4. AuditLog/{auto}: action e.g. 'admin.activate', actorRole 'admin'.
+    //  Each document's rule checks the others with getAfter(), so either the
+    //  whole batch is accepted or none of it. A key works once.
+
+    function validAdminActivationRecord(bid, uid) {
+      let d = request.resource.data;
+      return d.keys().hasAll(['uid', 'email', 'name', 'keyId', 'activatedAt', 'status'])
+        && d.keys().hasOnly(['uid', 'email', 'name', 'keyId', 'activatedAt', 'status'])
+        && d.uid == uid
+        && d.email is string && d.email.size() <= 320
+        && d.email.lower() == request.auth.token.get('email', '').lower()
+        && validName(d.name)
+        && d.activatedAt == request.time
+        && d.status == 'active'
+        && keyConsumedNowBy(bid, d.keyId)
+        && getAfter(bizUserPath(bid, uid)).data.get('role', '') == 'admin';
+    }
+
+    function validAdminRemoval(bid, uid) {
+      let before = resource.data;
+      let after = request.resource.data;
+      return after.diff(before).affectedKeys().hasOnly(['status', 'removedAt', 'removedBy'])
+        && before.status == 'active'
+        && after.status == 'removed'
+        && after.removedAt == request.time
+        && after.removedBy == request.auth.uid
+        && (!existsAfter(bizUserPath(bid, uid))
+            || getAfter(bizUserPath(bid, uid)).data.get('role', '') != 'admin');
+    }
+
+    function validNewAdminKey(bid, keyId) {
+      let d = request.resource.data;
+      return keyId.matches('^[0-9a-f]{64}$')
+        && d.keys().hasAll(['keyHash', 'last4', 'label', 'boundEmail', 'status', 'expiresAt', 'createdAt', 'createdBy'])
+        && d.keys().hasOnly(['keyHash', 'last4', 'label', 'boundEmail', 'status', 'expiresAt', 'createdAt', 'createdBy'])
+        && d.keyHash == keyId
+        && d.last4 is string && d.last4.size() == 4
+        && d.label is string && d.label.size() <= 100
+        && d.boundEmail is string && d.boundEmail.size() <= 320 && d.boundEmail == d.boundEmail.lower()
+        && d.status == 'unused'
+        && d.expiresAt is timestamp && d.expiresAt > request.time
+        && createdNow(d)
+        && exists(bizPath(bid));
+    }
+
+    function validKeyRevocation() {
+      let before = resource.data;
+      let after = request.resource.data;
+      return after.diff(before).affectedKeys().hasOnly(['status', 'revokedAt', 'revokedBy'])
+        && before.status == 'unused'
+        && after.status == 'revoked'
+        && after.revokedAt == request.time
+        && after.revokedBy == request.auth.uid;
+    }
+
+    function validKeyActivation(bid, keyId) {
+      let before = resource.data;
+      let after = request.resource.data;
+      let uid = request.auth.uid;
+      return after.diff(before).affectedKeys().hasOnly(['status', 'usedBy', 'usedAt', 'proof'])
+        && before.status == 'unused'
+        && after.status == 'used'
+        && after.usedBy == uid
+        && after.usedAt == request.time
+        && request.time < before.expiresAt
+        && after.proof is string && after.proof.size() >= 1 && after.proof.size() <= 64
+        // toHexString() prints UPPER-case hex; document ids are lower case.
+        && hashing.sha256(after.proof).toHexString().lower() == keyId
+        && (before.boundEmail == ''
+            || before.boundEmail == request.auth.token.get('email', '').lower())
+        && inTenant(bid)
+        && biz(bid).get('status', 'active') == 'active'
+        && notPlatformAdmin()
+        && exists(bizUserPath(bid, uid))
+        && existsAfter(bizAdminPath(bid, uid))
+        && getAfter(bizAdminPath(bid, uid)).data.keyId == keyId
+        && getAfter(bizUserPath(bid, uid)).data.get('role', '') == 'admin';
+    }
+
+    // -------------------------------------------------------------------------
+    //  AMC (Super Admin)
+    // -------------------------------------------------------------------------
+
+    function validAmcPeriod() {
+      let d = request.resource.data;
+      return d.keys().hasAll(['startDate', 'endDate', 'amount', 'paidAmount', 'paymentStatus',
+                              'createdAt', 'createdBy', 'updatedAt', 'updatedBy'])
+        && d.keys().hasOnly(['startDate', 'endDate', 'amount', 'paidAmount', 'paymentStatus', 'notes',
+                             'paymentLinkUrl', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy'])
+        && isoDate(d.startDate) && isoDate(d.endDate) && d.startDate <= d.endDate
+        && money(d.amount)
+        && money(d.paidAmount)
+        && d.paymentStatus in ['unpaid', 'partial', 'paid']
+        && optText(d, 'notes', 2000)
+        && optUrl(d, 'paymentLinkUrl')
+        && stampedByAdmin(d);
+    }
+
+    // Receipt numbers look like AMC/26-27/0001. The number must come from
+    // PlatformCounters/receipt_{fy} in the same transaction: the counter held
+    // N before the write (or did not exist and N == 1) and holds N + 1 after.
+    function validReceiptNo(r) {
+      let parts = r.split('/');
+      let seq = int(parts[2]);
+      let counter = /databases/$(database)/documents/PlatformCounters/$('receipt_' + parts[1]);
+      return r.matches('^AMC/[0-9]{2}-[0-9]{2}/[0-9]{4,6}$')
+        && getAfter(counter).data.next == seq + 1
+        && (exists(counter) ? get(counter).data.next == seq : seq == 1);
+    }
+
+    function validAmcPayment(bid) {
+      let d = request.resource.data;
+      return d.keys().hasAll(['periodId', 'amount', 'mode', 'reference', 'receivedAt', 'receiptNo',
+                              'recordedBy', 'createdAt'])
+        && d.keys().hasOnly(['periodId', 'amount', 'mode', 'reference', 'receivedAt', 'receiptNo',
+                             'recordedBy', 'razorpayPaymentId', 'createdAt'])
+        && d.periodId is string && d.periodId.size() >= 1 && d.periodId.size() <= 128
+        && existsAfter(/databases/$(database)/documents/Businesses/$(bid)/AmcPeriods/$(d.periodId))
+        && d.amount is number && d.amount > 0 && d.amount <= 10000000
+        && d.mode in ['bank', 'upi', 'cash', 'cheque', 'razorpay_link']
+        && d.reference is string && d.reference.size() <= 200
+        && d.receivedAt is timestamp
+        && d.recordedBy == request.auth.uid
+        && optText(d, 'razorpayPaymentId', 64)
+        && d.createdAt == request.time
+        && d.receiptNo is string
+        && validReceiptNo(d.receiptNo);
+    }
+
+    // -------------------------------------------------------------------------
+    //  Integrations (Super Admin allows, admins switch on and configure)
+    // -------------------------------------------------------------------------
+
+    function catalogAvailable(providerId) {
+      return exists(/databases/$(database)/documents/IntegrationCatalog/$(providerId))
+        && get(/databases/$(database)/documents/IntegrationCatalog/$(providerId)).data.get('status', '') == 'available';
+    }
+
+    // cod: {extraCharge >= 0 (default 0), maxOrderValue > 0 or null}.
+    function validCodSettings(s) {
+      return s is map && s.keys().hasOnly(['extraCharge', 'maxOrderValue'])
+        && s.get('extraCharge', 0) is number && s.get('extraCharge', 0) >= 0 && s.get('extraCharge', 0) <= 100000
+        && (s.get('maxOrderValue', null) == null
+            || (s.maxOrderValue is number && s.maxOrderValue > 0 && s.maxOrderValue <= 10000000));
+    }
+
+    function validProviderSettings(providerId, s) {
+      return providerId == 'cod' ? validCodSettings(s) : (s is map && s.size() == 0);
+    }
+
+    // status mirrors enabled: 'on' / 'off'.
+    function statusMatches(d) {
+      return d.status == (d.enabled == true ? 'on' : 'off');
+    }
+
+    // Created by the Super Admin, switched off.
+    function validNewIntegration(providerId) {
+      let d = request.resource.data;
+      return d.keys().hasAll(['providerId', 'allowed', 'keysManagedBy', 'enabled', 'settings', 'status',
+                              'updatedAt', 'updatedBy'])
+        && d.keys().hasOnly(['providerId', 'allowed', 'keysManagedBy', 'enabled', 'settings', 'status',
+                             'updatedAt', 'updatedBy'])
+        && d.providerId == providerId
+        && d.allowed is bool
+        && d.keysManagedBy in ['superAdmin', 'admin']
+        && d.enabled == false
+        && statusMatches(d)
+        && validProviderSettings(providerId, d.settings)
+        && (!d.allowed || catalogAvailable(providerId))
+        && stampedByAdmin(d);
+    }
+
+    // Super Admin: allowed / keysManagedBy. allowed:false forces enabled:false;
+    // the Super Admin never switches a provider on.
+    function validIntegrationAccessUpdate(providerId) {
+      let before = resource.data;
+      let after = request.resource.data;
+      return after.diff(before).affectedKeys().hasOnly(['allowed', 'keysManagedBy', 'enabled', 'status',
+                                                        'updatedAt', 'updatedBy'])
+        && after.allowed is bool
+        && after.keysManagedBy in ['superAdmin', 'admin']
+        && (after.allowed ? after.enabled == before.get('enabled', false) : after.enabled == false)
+        && statusMatches(after)
+        && (!after.allowed || catalogAvailable(providerId))
+        && stampedByAdmin(after);
+    }
+
+    // Admin: enabled / settings, only while the Super Admin allows it.
+    function validIntegrationSettingsUpdate(providerId) {
+      let before = resource.data;
+      let after = request.resource.data;
+      return before.get('allowed', false) == true
+        && after.diff(before).affectedKeys().hasOnly(['enabled', 'settings', 'status', 'updatedAt', 'updatedBy'])
+        && after.enabled is bool
+        && statusMatches(after)
+        && validProviderSettings(providerId, after.settings)
+        && stampedByAdmin(after);
+    }
+
+    // -------------------------------------------------------------------------
+    //  Audit entries (append-only, written by the person who acted)
+    // -------------------------------------------------------------------------
+
+    function validAuditEntry(d) {
+      return d.keys().hasAll(['action', 'actorUid', 'actorRole', 'target', 'details', 'createdAt'])
+        && d.keys().hasOnly(['action', 'actorUid', 'actorRole', 'businessId', 'target', 'details', 'createdAt'])
+        && text(d.action, 1, 64)
+        && d.actorUid == request.auth.uid
+        && d.actorRole in ['superAdmin', 'admin']
+        && d.target is map && d.target.keys().hasOnly(['type', 'id'])
+        && optText(d.target, 'type', 64) && optText(d.target, 'id', 256)
+        && d.details is map && d.details.size() <= 30          // never put secrets in details
+        && optText(d, 'businessId', 30)
+        && d.createdAt == request.time;
+    }
+
+    // -------------------------------------------------------------------------
+    //  Platform settings and catalog (Super Admin)
+    // -------------------------------------------------------------------------
+
+    function validPlatformBranding() {
+      let d = request.resource.data;
+      return d.keys().hasAll(['platformName', 'copyrightText', 'updatedAt', 'updatedBy'])
+        && d.keys().hasOnly(['platformName', 'logoUrl', 'copyrightText', 'poweredByText', 'supportEmail',
+                             'supportPhone', 'termsUrl', 'privacyUrl', 'updatedAt', 'updatedBy'])
+        && text(d.platformName, 1, 100)
+        && text(d.copyrightText, 0, 200)
+        && optText(d, 'poweredByText', 200)
+        && optText(d, 'supportEmail', 320)
+        && optText(d, 'supportPhone', 32)
+        && optUrl(d, 'logoUrl') && optUrl(d, 'termsUrl') && optUrl(d, 'privacyUrl')
+        && stampedByAdmin(d);
+    }
+
+    function validPlatformDefaults() {
+      let d = request.resource.data;
+      return d.keys().hasAll(['reminderDaysBefore', 'reminderRepeatAfterDays', 'keyExpiryDays',
+                              'defaultShippingFee', 'updatedAt', 'updatedBy'])
+        && d.keys().hasOnly(['reminderDaysBefore', 'reminderRepeatAfterDays', 'keyExpiryDays',
+                             'defaultShippingFee', 'updatedAt', 'updatedBy'])
+        && d.reminderDaysBefore is list && d.reminderDaysBefore.size() <= 10
+        && d.reminderRepeatAfterDays is int && d.reminderRepeatAfterDays >= 1 && d.reminderRepeatAfterDays <= 365
+        && d.keyExpiryDays is int && d.keyExpiryDays >= 1 && d.keyExpiryDays <= 365
+        && d.defaultShippingFee is number && d.defaultShippingFee >= 0 && d.defaultShippingFee <= 100000
+        && stampedByAdmin(d);
+    }
+
+    function validCatalogEntry() {
+      let d = request.resource.data;
+      return d.keys().hasAll(['name', 'category', 'status', 'needsKeys', 'description', 'updatedAt', 'updatedBy'])
+        && d.keys().hasOnly(['name', 'category', 'status', 'needsKeys', 'description', 'updatedAt', 'updatedBy'])
+        && text(d.name, 1, 100)
+        && d.category in ['payment', 'shipping', 'oms']
+        && d.status in ['available', 'coming_soon']
+        && d.needsKeys is bool
+        && text(d.description, 0, 1000)
+        && stampedByAdmin(d);
+    }
+
     // =========================================================================
-    //  Access rules
+    //  Access rules: platform level
     // =========================================================================
 
     // Age ranges for the signup screen (read before the account exists).
-    // Edited in the Firebase console only.
+    // Global for every business; edited in the Firebase console only.
     match /Ages/{ageId} {
       allow read: if true;
       allow write: if false;
     }
 
-    // Catalog: anyone can browse; only admins can change it. Archived products
-    // stay readable (the app hides them from lists) - do not store anything
-    // secret in a product or category.
-    match /Categories/{categoryId} {
-      allow read: if true;
-      allow create, update: if isAdmin() && validCategory(categoryId);
-      allow delete: if isAdmin();
+    // Written by tool/admin only. A signed-in user may read their own record
+    // (the apps decide "Super Admin or not" from it).
+    match /PlatformAdmins/{uid} {
+      allow get: if isSignedIn() && request.auth.uid == uid;
+      allow list: if isSuperAdmin();
+      allow write: if false;
     }
 
-    // Home screen banners: anyone can read them (the app shows the active
-    // ones); only admins can change them.
-    match /Banners/{bannerId} {
-      allow read: if true;
-      allow create, update: if isAdmin() && validBanner(bannerId);
-      allow delete: if isAdmin();
+    // branding: public (splash and login screens, before sign-in).
+    // defaults: Super Admin only.
+    match /PlatformSettings/{settingsId} {
+      allow get: if settingsId == 'branding' || (settingsId == 'defaults' && isSuperAdmin());
+      allow list: if false;
+      allow create, update: if isSuperAdmin()
+        && ((settingsId == 'branding' && validPlatformBranding())
+            || (settingsId == 'defaults' && validPlatformDefaults()));
+      allow delete: if false;
+    }
+
+    match /IntegrationCatalog/{providerId} {
+      allow read: if isSignedIn();
+      allow create, update: if isSuperAdmin() && validCatalogEntry();
+      allow delete: if false;
+    }
+
+    // tenant -> business map, written by tool/admin only.
+    match /Tenants/{tenantKey} {
+      allow read, write: if false;
+    }
+
+    match /PlatformAuditLog/{entryId} {
+      allow read: if isSuperAdmin();
+      allow create: if isSuperAdmin()
+        && validAuditEntry(request.resource.data)
+        && request.resource.data.actorRole == 'superAdmin';
+      allow update, delete: if false;
+    }
+
+    // receipt_{fy}: {next} = the next receipt number to hand out. The Super
+    // Admin app reads and bumps it in the transaction that records a payment.
+    match /PlatformCounters/{counterId} {
+      allow get: if isSuperAdmin();
+      allow list: if false;
+      allow create: if isSuperAdmin()
+        && counterId.matches('^receipt_[0-9]{2}-[0-9]{2}$')
+        && request.resource.data.keys().hasOnly(['next'])
+        && request.resource.data.next is int && request.resource.data.next >= 1;
+      allow update: if isSuperAdmin()
+        && request.resource.data.keys().hasOnly(['next'])
+        && request.resource.data.next == resource.data.next + 1;
+      allow delete: if false;
+    }
+
+    // Reserved for a later Blaze phase (written by Cloud Functions only).
+    match /PlatformStats/{docId} {
+      allow read: if isSuperAdmin();
+      allow write: if false;
+    }
+
+    match /Reminders/{reminderId} {
+      allow read: if isSuperAdmin();
+      allow write: if false;
+    }
+
+    // MailQueue, WebhookEvents: no rule = no client access.
+
+    // =========================================================================
+    //  Access rules: one business
+    // =========================================================================
+
+    match /Businesses/{bid} {
+      allow read: if isSuperAdmin() || isAdmin(bid);
+      allow create: if isSuperAdmin()
+        && validBusiness(bid)
+        && createdNow(request.resource.data)
+        && profileMatchesBusiness(bid);
+      allow update: if isSuperAdmin()
+        && validBusiness(bid)
+        && creationUnchanged()
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['status', 'lockMode'])
+            || profileMatchesBusiness(bid));
+      allow delete: if false;
+
+      // Read by the store app at startup, before sign-in.
+      match /Public/{docId} {
+        allow read: if true;
+        allow create, update: if docId == 'profile' && isSuperAdmin() && validPublicProfile(bid);
+        allow delete: if false;
+      }
+
+      match /Settings/{settingsId} {
+        allow read: if settingsId == 'store';
+        allow create, update: if settingsId == 'store'
+          && validStoreSettings()
+          && (adminCanWrite(bid) || isSuperAdmin());
+        allow delete: if false;
+      }
+
+      // Catalog: anyone can browse; only admins of an active business can
+      // change it. Archived products stay readable (the app hides them from
+      // lists) - do not store anything secret in a product or category.
+      match /Categories/{categoryId} {
+        allow read: if true;
+        allow create, update: if adminCanWrite(bid) && validCategory(categoryId);
+        allow delete: if adminCanWrite(bid);
+      }
+
+      match /Banners/{bannerId} {
+        allow read: if true;
+        allow create, update: if adminCanWrite(bid) && validBanner(bannerId);
+        allow delete: if adminCanWrite(bid);
+      }
+
+      match /Products/{productId} {
+        allow read: if true;
+        allow create, update: if adminCanWrite(bid) && validProduct(productId);
+        allow delete: if adminCanWrite(bid);
+      }
+
+      match /Users/{userId} {
+        allow get: if isUser(bid, userId) || isAdmin(bid);
+        allow list: if isAdmin(bid);                              // includes count()
+        allow create: if isUser(bid, userId) && validSignup(userId);
+        allow update: if (isUser(bid, userId) && validOwnerProfileUpdate())
+                      || (adminCanWrite(bid) && validAdminUserUpdate(userId))
+                      || (isUser(bid, userId) && validKeyActivationRoleUpdate(bid, userId))
+                      || (isSuperAdmin() && validAdminRemovalRoleUpdate(bid, userId));
+        allow delete: if false;   // server code only
+
+        match /Cart/{cartItemId} {
+          allow read: if isUser(bid, userId);
+          allow create: if isUser(bid, userId) && canUseCart(bid, userId) && validCartItem();
+          // Checkout deletes the cart lines after creating the order, so deleting
+          // must be allowed for everyone who may order.
+          allow delete: if isUser(bid, userId) && canUseCart(bid, userId);
+          allow update: if false;
+        }
+
+        match /Favorites/{favoriteId} {
+          allow read: if isUser(bid, userId);
+          allow create: if isUser(bid, userId) && canUseCart(bid, userId) && validFavorite();
+          allow delete: if isUser(bid, userId) && canUseCart(bid, userId);
+          allow update: if false;
+        }
+      }
+
+      // Shoppers read their own orders (query with where('userId', '==', uid));
+      // admins read all orders of the business.
+      match /Orders/{orderId} {
+        allow read: if (isSignedIn() && resource.data.userId == request.auth.uid && inTenant(bid))
+                    || isAdmin(bid);
+        allow create: if isSignedIn()
+          && validNewOrder(bid, orderId)
+          && inTenant(bid)
+          && canPlaceOrder(bid, request.auth.uid)
+          && storeOpen(bid)
+          && codEnabled(bid);
+        allow update: if adminCanWrite(bid) && validAdminOrderUpdate(orderId);
+        allow delete: if false;   // orders are business records
+      }
+
+      // Server code only (price checks); admins can read.
+      match /OrderAudits/{orderId} {
+        allow read: if isAdmin(bid);
+        allow write: if false;
+      }
+
+      // Registry of activated admins (the authority is still the Users role).
+      match /Admins/{adminUid} {
+        allow read: if isSuperAdmin() || isAdmin(bid);
+        allow create: if isUser(bid, adminUid) && validAdminActivationRecord(bid, adminUid);
+        allow update: if (isUser(bid, adminUid)
+                          && resource.data.get('status', '') == 'removed'
+                          && validAdminActivationRecord(bid, adminUid))
+                      || (isSuperAdmin() && validAdminRemoval(bid, adminUid));
+        allow delete: if false;
+      }
+
+      // get: lets the activation screen check a key before the batch; only
+      // someone who knows the key can compute the document id.
+      match /AdminKeys/{keyId} {
+        allow get: if isSuperAdmin() || inTenant(bid);
+        allow list: if isSuperAdmin();
+        allow create: if isSuperAdmin() && validNewAdminKey(bid, keyId);
+        allow update: if (isSuperAdmin() && validKeyRevocation())
+                      || (isSignedIn() && validKeyActivation(bid, keyId));
+        allow delete: if false;
+      }
+
+      match /AmcPeriods/{periodId} {
+        allow read: if isSuperAdmin() || isAdmin(bid);
+        allow create: if isSuperAdmin() && validAmcPeriod() && createdNow(request.resource.data);
+        allow update: if isSuperAdmin() && validAmcPeriod() && creationUnchanged();
+        allow delete: if false;
+      }
+
+      match /AmcPayments/{paymentId} {
+        allow read: if isSuperAdmin() || isAdmin(bid);
+        allow create: if isSuperAdmin() && validAmcPayment(bid);
+        allow update, delete: if false;   // payments are records
+      }
+
+      // Reserved for a later Blaze phase (Razorpay links created by functions).
+      match /AmcPaymentLinks/{linkId} {
+        allow read: if isSuperAdmin() || isAdmin(bid);
+        allow write: if false;
+      }
+
+      match /Integrations/{providerId} {
+        allow read: if isSuperAdmin() || inTenant(bid);
+        allow create: if isSuperAdmin() && validNewIntegration(providerId);
+        allow update: if (isSuperAdmin() && validIntegrationAccessUpdate(providerId))
+                      || (adminCanWrite(bid) && validIntegrationSettingsUpdate(providerId));
+        allow delete: if false;
+      }
+
+      match /AuditLog/{entryId} {
+        allow read: if isSuperAdmin() || isAdmin(bid);
+        allow create: if validAuditEntry(request.resource.data)
+          && request.resource.data.get('businessId', bid) == bid
+          && ((request.resource.data.actorRole == 'superAdmin' && isSuperAdmin())
+              || (request.resource.data.actorRole == 'admin' && isAdminAfter(bid)));
+        allow update, delete: if false;
+      }
+
+      // Totals kept by Cloud Functions in a later Blaze phase.
+      match /Stats/{docId} {
+        allow read: if docId == 'summary' && (isSuperAdmin() || isAdmin(bid));
+        allow write: if false;
+      }
+
+      // KeyAttempts and anything else under a business: no rule = denied.
+    }
+
+    // =========================================================================
+    //  Legacy single-store paths (read-only until the Babli migration is
+    //  verified, then deleted by a separate step)
+    // =========================================================================
+    // The old admin check: project-pool user, claim admin:true AND
+    // Users/{uid}.role == 'admin' at the root. No client may write here.
+
+    function legacyUserPath(uid) {
+      return /databases/$(database)/documents/Users/$(uid);
+    }
+
+    function isLegacyAdmin() {
+      return isSignedIn()
+        && tenantOfToken() == ''
+        && request.auth.token.get('admin', false) == true
+        && exists(legacyUserPath(request.auth.uid))
+        && get(legacyUserPath(request.auth.uid)).data.get('role', '') == 'admin';
     }
 
     match /Products/{productId} {
-      allow read: if true;
-      allow create, update: if isAdmin() && validProduct(productId);
-      allow delete: if isAdmin();
+      allow read: if isLegacyAdmin();
+      allow write: if false;
+    }
+
+    match /Categories/{categoryId} {
+      allow read: if isLegacyAdmin();
+      allow write: if false;
+    }
+
+    match /Banners/{bannerId} {
+      allow read: if isLegacyAdmin();
+      allow write: if false;
     }
 
     match /Users/{userId} {
-      allow get: if isOwner(userId) || isAdmin();
-      allow list: if isAdmin();                                  // includes count()
-      allow create: if isOwner(userId) && validSignup(userId);
-      allow update: if (isOwner(userId) && validOwnerProfileUpdate())
-                    || (isAdmin() && validAdminUserUpdate(userId));
-      allow delete: if false;   // only the deleteUserAccount Cloud Function
+      allow read: if isLegacyAdmin();
+      allow write: if false;
 
       match /Cart/{cartItemId} {
-        allow read: if isOwner(userId) || isAdmin();
-        allow create: if isOwner(userId) && canUseCart(userId) && validCartItem();
-        // Checkout deletes the cart lines after creating the order, so deleting
-        // must be allowed for everyone who may order.
-        allow delete: if isOwner(userId) && canUseCart(userId);
-        allow update: if false;
+        allow read: if isLegacyAdmin();
+        allow write: if false;
       }
 
       match /Favorites/{favoriteId} {
-        allow read: if isOwner(userId) || isAdmin();
-        allow create: if isOwner(userId) && canUseCart(userId) && validFavorite();
-        allow delete: if isOwner(userId) && canUseCart(userId);
-        allow update: if false;
+        allow read: if isLegacyAdmin();
+        allow write: if false;
       }
 
       match /Orders/{orderId} {
-        allow read: if isOwner(userId) || isAdmin();
-        allow create: if isOwner(userId) && canPlaceOrder(userId) && validNewOrder();
-        allow update: if isAdmin() && validAdminOrderUpdate(orderId);
-        allow delete: if false;   // orders are business records
+        allow read: if isLegacyAdmin();
+        allow write: if false;
       }
     }
 
-    // All orders of all customers (collectionGroup('Orders')): admins only.
-    // Customers' collection-group queries are refused.
-    match /{path=**}/Orders/{orderId} {
-      allow read: if isAdmin();
-    }
-
-    // Written only by Cloud Functions: price checks of new orders and the log
-    // of admin actions. Admins can read them; no app can write them.
     match /OrderAudits/{orderId} {
-      allow read: if isAdmin();
+      allow read: if isLegacyAdmin();
       allow write: if false;
     }
 
     match /AdminAuditLog/{entryId} {
-      allow read: if isAdmin();
+      allow read: if isLegacyAdmin();
       allow write: if false;
     }
 

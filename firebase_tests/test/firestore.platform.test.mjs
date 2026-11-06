@@ -1,0 +1,1098 @@
+// Emulator tests for ../firestore.rules: the multi-business (Spark mode) rules.
+//
+// - Two-business isolation matrix: babli (tenantId '') and acme
+//   (tenantId 'acme-t1') against every kind of actor.
+// - Licence-key activation (one batch), admin removal by the Super Admin,
+//   lock modes, cash on delivery, integrations, AMC and receipt numbers,
+//   audit logs, platform documents and the read-only legacy paths.
+// Tenant users are mocked with authenticatedContext(uid, { firebase:
+// { sign_in_provider: 'password', tenant } }) (see tokenFor in helpers.mjs).
+// Run with `npm test` (starts and stops the emulators) from firebase_tests/.
+
+import assert from 'node:assert/strict';
+import { assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
+import {
+  Timestamp,
+  addDoc,
+  collection,
+  collectionGroup,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import {
+  ADMIN_CLAIMS,
+  B,
+  BIZ,
+  FUTURE,
+  KEYS,
+  ORDER,
+  PAST,
+  TENANT,
+  UID,
+  auditEntry,
+  bp,
+  businessDoc,
+  cartItem,
+  codIntegration,
+  createTestEnv,
+  keyHash,
+  newOrder,
+  normaliseKey,
+  productMap,
+  publicProfile,
+  seed,
+  stageUpdate,
+  stamp,
+  tokenFor,
+} from './helpers.mjs';
+
+const allowed = (promise) => assertSucceeds(promise);
+const denied = (promise) => assertFails(promise);
+
+/** Actors of the isolation matrix: [name, uid, token options]. */
+const ACTORS = [
+  ['anon', null, null],
+  ['shopperA', UID.alice, {}],                                       // babli shopper (pool)
+  ['shopperB', UID.carol, { tenant: TENANT.acme }],                  // acme shopper
+  ['adminA', UID.admin, {}],                                         // babli admin
+  ['adminB', UID.acmeAdmin, { tenant: TENANT.acme }],                // acme admin
+  ['sa', UID.sa, {}],                                                // Super Admin
+  ['oldClaim', UID.oldClaim, { claims: ADMIN_CLAIMS }],              // admin:true claim, no role doc
+  ['wrongTenant', UID.acmeAdmin, { tenant: TENANT.wrong }],          // acme admin's uid, foreign tenant
+  ['adminBpool', UID.acmeAdmin, {}],                                 // acme admin's uid, project pool token
+];
+
+function contexts(testEnv) {
+  const fs = {};
+  for (const [name, uid, options] of ACTORS) {
+    fs[name] = uid ? testEnv.authenticatedContext(uid, tokenFor(uid, options)).firestore()
+      : testEnv.unauthenticatedContext().firestore();
+  }
+  return fs;
+}
+
+const uidOf = Object.fromEntries(ACTORS.map(([name, uid]) => [name, uid]));
+
+/** Everyone signed in to the business's auth pool (tenant). */
+const IN_TENANT = {
+  babli: ['shopperA', 'adminA', 'sa', 'oldClaim', 'adminBpool'],
+  acme: ['shopperB', 'adminB'],
+};
+const ADMIN = { babli: ['adminA'], acme: ['adminB'] };
+const SHOPPER = { babli: 'shopperA', acme: 'shopperB' };
+const SHOPPER_UID = { babli: UID.alice, acme: UID.carol };
+const ORDER_OF = { babli: ORDER.placed, acme: ORDER.carol };
+
+let unique = 0;
+const nextId = (prefix) => `${prefix}${(unique += 1)}`;
+
+// =============================================================================
+describe('firestore.rules: two-business isolation matrix', function () {
+  let testEnv;
+  let fs;
+
+  before(async function () {
+    testEnv = await createTestEnv({ firestore: true });
+    fs = contexts(testEnv);
+    await testEnv.clearFirestore();
+    await seed(testEnv);
+  });
+
+  after(async function () {
+    await testEnv?.cleanup();
+  });
+
+  // [operation, (db, bid, actor) => promise, (bid) => actors allowed]
+  const OPS = [
+    ['get the business document', (db, bid) => getDoc(doc(db, `Businesses/${bid}`)),
+      (bid) => [...ADMIN[bid], 'sa']],
+    ['get Public/profile', (db, bid) => getDoc(doc(db, bp(bid, 'Public/profile'))),
+      () => ACTORS.map(([n]) => n)],
+    ['get Settings/store', (db, bid) => getDoc(doc(db, bp(bid, 'Settings/store'))),
+      () => ACTORS.map(([n]) => n)],
+    ['list Products', (db, bid) => getDocs(collection(db, bp(bid, 'Products'))),
+      () => ACTORS.map(([n]) => n)],
+    ['create a product', (db, bid, actor) => {
+      const id = nextId('m');
+      return setDoc(doc(db, bp(bid, `Products/${id}`)), { ...productMap(id), ...stamp(uidOf[actor]) });
+    }, (bid) => ADMIN[bid]],
+    ['update Settings/store', (db, bid, actor) => updateDoc(doc(db, bp(bid, 'Settings/store')),
+      { shippingFee: 49, ...stamp(uidOf[actor]) }), (bid) => [...ADMIN[bid], 'sa']],
+    ['list Users', (db, bid) => getDocs(collection(db, bp(bid, 'Users'))),
+      (bid) => ADMIN[bid]],
+    ["get the shopper's profile", (db, bid) => getDoc(doc(db, bp(bid, `Users/${SHOPPER_UID[bid]}`))),
+      (bid) => [SHOPPER[bid], ...ADMIN[bid]]],
+    ["list the shopper's cart", (db, bid) => getDocs(collection(db, bp(bid, `Users/${SHOPPER_UID[bid]}/Cart`))),
+      (bid) => [SHOPPER[bid]]],
+    ["add to the shopper's cart", (db, bid) => addDoc(collection(db, bp(bid, `Users/${SHOPPER_UID[bid]}/Cart`)), cartItem()),
+      (bid) => [SHOPPER[bid]]],
+    ["list the shopper's favorites", (db, bid) => getDocs(collection(db, bp(bid, `Users/${SHOPPER_UID[bid]}/Favorites`))),
+      (bid) => [SHOPPER[bid]]],
+    ['list all Orders', (db, bid) => getDocs(collection(db, bp(bid, 'Orders'))),
+      (bid) => ADMIN[bid]],
+    ["query the shopper's Orders (userId ==)", (db, bid) => getDocs(query(collection(db, bp(bid, 'Orders')),
+      where('userId', '==', SHOPPER_UID[bid]))), (bid) => [SHOPPER[bid], ...ADMIN[bid]]],
+    ["get the shopper's order", (db, bid) => getDoc(doc(db, bp(bid, `Orders/${ORDER_OF[bid]}`))),
+      (bid) => [SHOPPER[bid], ...ADMIN[bid]]],
+    ['place an order as oneself', (db, bid, actor) => {
+      const ref = doc(collection(db, bp(bid, 'Orders')));
+      return setDoc(ref, newOrder(ref.id, uidOf[actor] ?? 'nobody', { bid }));
+    }, (bid) => IN_TENANT[bid]],
+    ['list Admins', (db, bid) => getDocs(collection(db, bp(bid, 'Admins'))),
+      (bid) => [...ADMIN[bid], 'sa']],
+    ['list AdminKeys', (db, bid) => getDocs(collection(db, bp(bid, 'AdminKeys'))),
+      () => ['sa']],
+    ['get an AdminKey by its hash', (db, bid) => getDoc(doc(db, bp(bid, `AdminKeys/${keyHash(bid === 'babli' ? KEYS.valid : KEYS.acme)}`))),
+      (bid) => [...IN_TENANT[bid], 'sa']],
+    ['list AmcPeriods', (db, bid) => getDocs(collection(db, bp(bid, 'AmcPeriods'))),
+      (bid) => [...ADMIN[bid], 'sa']],
+    ['list AmcPayments', (db, bid) => getDocs(collection(db, bp(bid, 'AmcPayments'))),
+      (bid) => [...ADMIN[bid], 'sa']],
+    ['get Integrations/cod', (db, bid) => getDoc(doc(db, bp(bid, 'Integrations/cod'))),
+      (bid) => [...IN_TENANT[bid], 'sa']],
+    ['list AuditLog', (db, bid) => getDocs(collection(db, bp(bid, 'AuditLog'))),
+      (bid) => [...ADMIN[bid], 'sa']],
+    ['list OrderAudits', (db, bid) => getDocs(collection(db, bp(bid, 'OrderAudits'))),
+      (bid) => ADMIN[bid]],
+    ['get Stats/summary', (db, bid) => getDoc(doc(db, bp(bid, 'Stats/summary'))),
+      (bid) => [...ADMIN[bid], 'sa']],
+  ];
+
+  for (const bid of [BIZ.babli, BIZ.acme]) {
+    for (const [name, op, expected] of OPS) {
+      it(`${bid}: ${name}`, async function () {
+        const want = new Set(expected(bid));
+        const mismatches = [];
+        for (const [actor] of ACTORS) {
+          let ok;
+          try {
+            await op(fs[actor], bid, actor);
+            ok = true;
+          } catch (e) {
+            if (!/permission|PERMISSION_DENIED/i.test(`${e.code} ${e.message}`)) throw e;
+            ok = false;
+          }
+          if (ok !== want.has(actor)) mismatches.push(`${actor}: ${ok ? 'allowed' : 'denied'}, expected ${want.has(actor) ? 'allowed' : 'denied'}`);
+        }
+        assert.deepEqual(mismatches, []);
+      });
+    }
+
+    it(`${bid}: an order stage update is allowed only for its own admins`, async function () {
+      const confirmed = bid === BIZ.babli ? ORDER.confirmed : ORDER.carol;
+      for (const actor of ACTORS.map(([n]) => n).filter((n) => !ADMIN[bid].includes(n))) {
+        await denied(updateDoc(doc(fs[actor], bp(bid, `Orders/${confirmed}`)),
+          stageUpdate('shipped', { reached: 'confirmed', adminUid: uidOf[actor] ?? 'x' })));
+      }
+      await allowed(updateDoc(doc(fs[ADMIN[bid][0]], bp(bid, `Orders/${confirmed}`)),
+        stageUpdate('shipped', { reached: 'confirmed', adminUid: uidOf[ADMIN[bid][0]] })));
+    });
+  }
+
+  it('only the Super Admin can list Businesses', async function () {
+    await allowed(getDocs(collection(fs.sa, 'Businesses')));
+    for (const actor of ACTORS.map(([n]) => n).filter((n) => n !== 'sa')) {
+      await denied(getDocs(collection(fs[actor], 'Businesses')));
+    }
+  });
+
+  it('nobody, not even an admin or the Super Admin, can run a collection-group query across businesses', async function () {
+    for (const group of ['Orders', 'Users', 'Products', 'Cart', 'AdminKeys', 'AuditLog']) {
+      for (const actor of ['adminA', 'adminB', 'sa', 'oldClaim', 'shopperA']) {
+        await denied(getDocs(collectionGroup(fs[actor], group)));
+      }
+    }
+  });
+});
+
+// =============================================================================
+describe('firestore.rules: multi-business behaviour', function () {
+  let testEnv;
+  const db = {};
+
+  before(async function () {
+    testEnv = await createTestEnv({ firestore: true });
+    Object.assign(db, contexts(testEnv));
+    const ctx = (uid, options = {}) => testEnv.authenticatedContext(uid, tokenFor(uid, options)).firestore();
+    db.newbie = ctx(UID.newbie);
+    db.alice = db.shopperA;
+    db.admin = db.adminA;
+    db.admin2 = ctx(UID.admin2);
+    db.nora = ctx(UID.nora);
+    db.dave = ctx(UID.dave);
+    db.rita = ctx(UID.rita);
+    db.acmeNewbie = ctx(UID.acmeNewbie, { tenant: TENANT.acme });
+    db.acmeNewbieWrongTenant = ctx(UID.acmeNewbie, { tenant: TENANT.wrong });
+    db.acmeNewbiePool = ctx(UID.acmeNewbie);
+    db.saInactive = ctx(UID.saInactive);
+    db.saTenant = ctx(UID.sa, { tenant: TENANT.acme });
+    db.oldClaimTenant = ctx(UID.oldClaim, { tenant: TENANT.acme, claims: ADMIN_CLAIMS });
+  });
+
+  after(async function () {
+    await testEnv?.cleanup();
+  });
+
+  beforeEach(async function () {
+    await testEnv.clearFirestore();
+    await seed(testEnv);
+  });
+
+  const asRoot = (fn) => testEnv.withSecurityRulesDisabled((context) => fn(context.firestore()));
+  const lockBusiness = (bid, lockMode) => asRoot((root) => updateDoc(doc(root, `Businesses/${bid}`),
+    { status: 'locked', lockMode, lockReason: 'AMC unpaid' }));
+
+  function placeOrder(fs, uid, bid = BIZ.babli, overrides = {}) {
+    const ref = doc(collection(fs, bp(bid, 'Orders')));
+    return setDoc(ref, newOrder(ref.id, uid, { bid, ...overrides }));
+  }
+
+  // ---------------------------------------------------------------------------
+  // Licence-key activation
+  // ---------------------------------------------------------------------------
+
+  /**
+   * The activation batch of MULTI_BUSINESS_SPEC.md 0: key used, role admin,
+   * Admins record, audit entry. `parts` leaves steps out; overrides tamper.
+   */
+  function activate(fs, {
+    bid = BIZ.babli, uid, key, proof, keyId, email, parts = ['key', 'user', 'admins', 'audit'],
+    keyUpdate = {}, admin = {},
+  }) {
+    const id = keyId ?? keyHash(key);
+    const batch = writeBatch(fs);
+    if (parts.includes('key')) {
+      batch.update(doc(fs, bp(bid, `AdminKeys/${id}`)), {
+        status: 'used', usedBy: uid, usedAt: serverTimestamp(), proof: proof ?? normaliseKey(key), ...keyUpdate,
+      });
+    }
+    if (parts.includes('user')) batch.update(doc(fs, bp(bid, `Users/${uid}`)), { role: 'admin' });
+    if (parts.includes('userMerge')) batch.set(doc(fs, bp(bid, `Users/${uid}`)), { role: 'admin' }, { merge: true });
+    if (parts.includes('admins')) {
+      batch.set(doc(fs, bp(bid, `Admins/${uid}`)), {
+        uid, email: email ?? `${uid}@example.com`, name: 'New Admin', keyId: id,
+        activatedAt: serverTimestamp(), status: 'active', ...admin,
+      });
+    }
+    if (parts.includes('audit')) {
+      batch.set(doc(collection(fs, bp(bid, 'AuditLog'))), auditEntry(uid, 'admin', {
+        action: 'admin.activate', businessId: bid, target: { type: 'adminKey', id },
+      }));
+    }
+    return batch.commit();
+  }
+
+  describe('Admin key activation (one batch)', function () {
+    it('allows a valid key: key used, role admin, Admins record and audit entry in one batch', async function () {
+      await allowed(activate(db.newbie, { uid: UID.newbie, key: KEYS.valid }));
+      let key;
+      await asRoot(async (root) => { key = (await getDoc(doc(root, B(`AdminKeys/${keyHash(KEYS.valid)}`)))).data(); });
+      assert.equal(key.status, 'used');
+      assert.equal(key.usedBy, UID.newbie);
+      await allowed(getDocs(collection(db.newbie, B('Users'))));    // now an admin
+    });
+
+    it('allows the batch without the audit entry (the audit is the app\'s duty)', async function () {
+      await allowed(activate(db.newbie, { uid: UID.newbie, key: KEYS.valid, parts: ['key', 'user', 'admins'] }));
+    });
+
+    it('allows a key typed with dashes and lower case once the app normalises it', async function () {
+      const typed = KEYS.valid.toLowerCase();
+      await allowed(activate(db.newbie, { uid: UID.newbie, key: typed, proof: normaliseKey(typed) }));
+    });
+
+    it('denies a proof that is not normalised (dashes / lower case)', async function () {
+      await denied(activate(db.newbie, { uid: UID.newbie, key: KEYS.valid, proof: KEYS.valid }));
+      await denied(activate(db.newbie, { uid: UID.newbie, key: KEYS.valid, proof: normaliseKey(KEYS.valid).toLowerCase() }));
+    });
+
+    it('denies a wrong proof (another key) for the key document', async function () {
+      await denied(activate(db.newbie, { uid: UID.newbie, key: KEYS.valid, proof: normaliseKey(KEYS.bound) }));
+      await denied(activate(db.newbie, { uid: UID.newbie, key: KEYS.valid, proof: 'AAAABBBBCCCCDDDD' }));
+    });
+
+    it('denies a key that was already used, and the same key a second time', async function () {
+      await denied(activate(db.newbie, { uid: UID.newbie, key: KEYS.used }));
+      await allowed(activate(db.newbie, { uid: UID.newbie, key: KEYS.valid }));
+      await denied(activate(db.alice, { uid: UID.alice, key: KEYS.valid }));
+    });
+
+    it('denies an expired key', async function () {
+      await denied(activate(db.newbie, { uid: UID.newbie, key: KEYS.expired }));
+    });
+
+    it('denies a revoked key', async function () {
+      await denied(activate(db.newbie, { uid: UID.newbie, key: KEYS.revoked }));
+    });
+
+    it('allows an email-bound key for its email; denies it for another email', async function () {
+      await denied(activate(db.alice, { uid: UID.alice, key: KEYS.bound }));
+      await allowed(activate(db.newbie, { uid: UID.newbie, key: KEYS.bound }));
+    });
+
+    it('allows an acme key for an acme shopper in the acme tenant', async function () {
+      await allowed(activate(db.acmeNewbie, { bid: BIZ.acme, uid: UID.acmeNewbie, key: KEYS.acme }));
+      await allowed(getDocs(collection(db.acmeNewbie, bp(BIZ.acme, 'Users'))));
+    });
+
+    it('denies a key used from the wrong tenant (foreign tenant, project pool, other business)', async function () {
+      await denied(activate(db.acmeNewbieWrongTenant, { bid: BIZ.acme, uid: UID.acmeNewbie, key: KEYS.acme }));
+      await denied(activate(db.acmeNewbiePool, { bid: BIZ.acme, uid: UID.acmeNewbie, key: KEYS.acme }));
+      await denied(activate(db.newbie, { bid: BIZ.acme, uid: UID.newbie, key: KEYS.acme }));
+      // An acme user cannot use a babli key either.
+      await denied(activate(db.acmeNewbie, { bid: BIZ.babli, uid: UID.acmeNewbie, key: KEYS.valid }));
+    });
+
+    it('denies setting role admin without consuming a key', async function () {
+      await denied(updateDoc(doc(db.newbie, B(`Users/${UID.newbie}`)), { role: 'admin' }));
+      // role + Admins record naming an unused key that is not consumed
+      await denied(activate(db.newbie, { uid: UID.newbie, key: KEYS.valid, parts: ['user', 'admins'] }));
+      // role + Admins record naming a key someone else already used
+      await denied(activate(db.newbie, { uid: UID.newbie, key: KEYS.used, parts: ['user', 'admins'] }));
+      // role + Admins record without any key document
+      await denied(activate(db.newbie, { uid: UID.newbie, key: 'ZZZZ-ZZZZ-ZZZZ-ZZZZ', parts: ['user', 'admins'] }));
+    });
+
+    it('denies consuming a key without the role and Admins steps (all or nothing)', async function () {
+      await denied(activate(db.newbie, { uid: UID.newbie, key: KEYS.valid, parts: ['key'] }));
+      await denied(activate(db.newbie, { uid: UID.newbie, key: KEYS.valid, parts: ['key', 'user'] }));
+      await denied(activate(db.newbie, { uid: UID.newbie, key: KEYS.valid, parts: ['key', 'admins'] }));
+    });
+
+    it('denies marking the key used by someone else, or with a device-clock usedAt', async function () {
+      await denied(activate(db.newbie, { uid: UID.newbie, key: KEYS.valid, keyUpdate: { usedBy: UID.alice } }));
+      await denied(activate(db.newbie, { uid: UID.newbie, key: KEYS.valid, keyUpdate: { usedAt: Timestamp.now() } }));
+      await denied(activate(db.newbie, { uid: UID.newbie, key: KEYS.valid, keyUpdate: { label: 'Mine' } }));
+    });
+
+    it('denies an Admins record with wrong fields', async function () {
+      await denied(activate(db.newbie, { uid: UID.newbie, key: KEYS.valid, admin: { activatedAt: Timestamp.now() } }));
+      await denied(activate(db.newbie, { uid: UID.newbie, key: KEYS.valid, admin: { status: 'removed' } }));
+      await denied(activate(db.newbie, { uid: UID.newbie, key: KEYS.valid, admin: { extra: 1 } }));
+      await denied(activate(db.newbie, { uid: UID.newbie, key: KEYS.valid, email: 'boss@example.com' }));
+    });
+
+    it('denies a user without a Users profile', async function () {
+      await denied(activate(db.nora, { uid: UID.nora, key: KEYS.valid, parts: ['key', 'userMerge', 'admins'] }));
+    });
+
+    it('denies a disabled or restricted shopper', async function () {
+      await denied(activate(db.dave, { uid: UID.dave, key: KEYS.valid }));
+      await denied(activate(db.rita, { uid: UID.rita, key: KEYS.valid }));
+    });
+
+    it('denies the Super Admin activating a key on the project pool', async function () {
+      await denied(activate(db.sa, { uid: UID.sa, key: KEYS.valid }));
+    });
+
+    it('denies activation while the business is locked', async function () {
+      await lockBusiness(BIZ.babli, 'admin');
+      await denied(activate(db.newbie, { uid: UID.newbie, key: KEYS.valid }));
+    });
+
+    it('allows a removed admin to come back with a new key (Admins record is replaced)', async function () {
+      await asRoot(async (root) => {
+        await updateDoc(doc(root, B(`Users/${UID.admin2}`)), { role: '' });
+        await updateDoc(doc(root, B(`Admins/${UID.admin2}`)), { status: 'removed', removedAt: Timestamp.now(), removedBy: UID.sa });
+      });
+      await allowed(activate(db.admin2, { uid: UID.admin2, key: KEYS.valid }));
+    });
+
+    it('denies overwriting an active Admins record', async function () {
+      await denied(activate(db.admin2, { uid: UID.admin2, key: KEYS.valid }));
+    });
+
+    it('lets a user of the tenant get a key by its hash, but not list keys', async function () {
+      await allowed(getDoc(doc(db.newbie, B(`AdminKeys/${keyHash(KEYS.valid)}`))));
+      await denied(getDocs(collection(db.newbie, B('AdminKeys'))));
+      await denied(getDocs(collection(db.admin, B('AdminKeys'))));
+      await denied(getDoc(doc(db.acmeNewbie, B(`AdminKeys/${keyHash(KEYS.valid)}`))));
+      await denied(getDoc(doc(db.anon, B(`AdminKeys/${keyHash(KEYS.valid)}`))));
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  describe('AdminKeys: Super Admin generates and revokes', function () {
+    const NEW_KEY = 'NEW1-NEW2-NEW3-NEW4';
+    const keyDoc = (overrides = {}) => ({
+      keyHash: keyHash(NEW_KEY), last4: 'NEW4', label: 'Store manager', boundEmail: '',
+      status: 'unused', expiresAt: FUTURE, createdAt: serverTimestamp(), createdBy: UID.sa, ...overrides,
+    });
+    const newKeyRef = (fs, id = keyHash(NEW_KEY), bid = BIZ.babli) => doc(fs, bp(bid, `AdminKeys/${id}`));
+
+    it('allows the Super Admin to create a key (doc id = sha256 hex) and list keys newest first', async function () {
+      await allowed(setDoc(newKeyRef(db.sa), keyDoc()));
+      await allowed(setDoc(newKeyRef(db.sa, keyHash('ACME-NEW2-NEW3-NEW4'), BIZ.acme), keyDoc({ keyHash: keyHash('ACME-NEW2-NEW3-NEW4') })));
+      await allowed(getDocs(query(collection(db.sa, B('AdminKeys')), orderBy('createdAt', 'desc'))));
+    });
+
+    it('allows an email-bound key (lower case email)', async function () {
+      await allowed(setDoc(newKeyRef(db.sa), keyDoc({ boundEmail: 'boss@example.com' })));
+    });
+
+    for (const [name, id, overrides] of [
+      ['a doc id that is not the hash', 'not-a-hash', {}],
+      ['keyHash different from the doc id', undefined, { keyHash: keyHash('OTHER-KEY') }],
+      ['an upper-case hex doc id', keyHash(NEW_KEY).toUpperCase(), { keyHash: keyHash(NEW_KEY).toUpperCase() }],
+      ['status used', undefined, { status: 'used' }],
+      ['an expiry in the past', undefined, { expiresAt: PAST }],
+      ['an upper-case bound email', undefined, { boundEmail: 'Boss@Example.com' }],
+      ['a device-clock createdAt', undefined, { createdAt: Timestamp.now() }],
+      ['createdBy someone else', undefined, { createdBy: UID.admin }],
+      ['the plain key stored in it', undefined, { key: NEW_KEY }],
+      ['last4 of 5 characters', undefined, { last4: 'NEW45' }],
+    ]) {
+      it(`denies a key with ${name}`, async function () {
+        await denied(setDoc(newKeyRef(db.sa, id), keyDoc(overrides)));
+      });
+    }
+
+    it('denies admins, shoppers and an inactive Super Admin creating keys', async function () {
+      await denied(setDoc(newKeyRef(db.admin), keyDoc({ createdBy: UID.admin })));
+      await denied(setDoc(newKeyRef(db.alice), keyDoc({ createdBy: UID.alice })));
+      await denied(setDoc(newKeyRef(db.saInactive), keyDoc({ createdBy: UID.saInactive })));
+      await denied(setDoc(newKeyRef(db.saTenant), keyDoc()));
+    });
+
+    it('denies a key for a business that does not exist', async function () {
+      await denied(setDoc(newKeyRef(db.sa, keyHash(NEW_KEY), 'nobiz'), keyDoc()));
+    });
+
+    it('allows the Super Admin to revoke an unused key; denies revoking a used one', async function () {
+      const revoke = { status: 'revoked', revokedAt: serverTimestamp(), revokedBy: UID.sa };
+      await allowed(updateDoc(doc(db.sa, B(`AdminKeys/${keyHash(KEYS.valid)}`)), revoke));
+      await denied(updateDoc(doc(db.sa, B(`AdminKeys/${keyHash(KEYS.used)}`)), revoke));
+      await denied(updateDoc(doc(db.sa, B(`AdminKeys/${keyHash(KEYS.bound)}`)), { ...revoke, revokedAt: Timestamp.now() }));
+    });
+
+    it('denies the Super Admin un-using or deleting a key', async function () {
+      await denied(updateDoc(doc(db.sa, B(`AdminKeys/${keyHash(KEYS.used)}`)), { status: 'unused' }));
+      await denied(deleteDoc(doc(db.sa, B(`AdminKeys/${keyHash(KEYS.valid)}`))));
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  describe('Super Admin removes an admin', function () {
+    function removal(fs, { bid = BIZ.babli, uid, parts = ['user', 'admins'], user = {}, admin = {}, by = UID.sa }) {
+      const batch = writeBatch(fs);
+      if (parts.includes('user')) batch.update(doc(fs, bp(bid, `Users/${uid}`)), { role: '', ...user });
+      if (parts.includes('admins')) {
+        batch.update(doc(fs, bp(bid, `Admins/${uid}`)), { status: 'removed', removedAt: serverTimestamp(), removedBy: by, ...admin });
+      }
+      return batch.commit();
+    }
+
+    it("allows role -> '' plus Admins status 'removed' in one batch; access ends at once", async function () {
+      await allowed(getDocs(collection(db.admin2, B('Users'))));
+      await allowed(removal(db.sa, { uid: UID.admin2 }));
+      await denied(getDocs(collection(db.admin2, B('Users'))));
+    });
+
+    it('allows removing an acme admin (the Super Admin is project level)', async function () {
+      await allowed(removal(db.sa, { bid: BIZ.acme, uid: UID.acmeAdmin }));
+    });
+
+    it('denies only one half of the removal', async function () {
+      await denied(removal(db.sa, { uid: UID.admin2, parts: ['user'] }));
+      await denied(removal(db.sa, { uid: UID.admin2, parts: ['admins'] }));
+    });
+
+    it('denies the Super Admin changing anything else on the user', async function () {
+      await denied(removal(db.sa, { uid: UID.admin2, user: { firstName: 'X' } }));
+      await denied(removal(db.sa, { uid: UID.admin2, user: { role: 'customer' } }));
+      await denied(removal(db.sa, { uid: UID.admin2, admin: { removedAt: Timestamp.now() } }));
+      await denied(removal(db.sa, { uid: UID.admin2, admin: { email: 'x@example.com' } }));
+    });
+
+    it('denies the Super Admin touching a user without an Admins record', async function () {
+      await denied(updateDoc(doc(db.sa, B(`Users/${UID.alice}`)), { role: '' }));
+      await denied(updateDoc(doc(db.sa, B(`Users/${UID.alice}`)), { role: 'admin' }));
+    });
+
+    it('denies an admin, an inactive Super Admin or a Super Admin with a tenant token removing an admin', async function () {
+      await denied(removal(db.admin, { uid: UID.admin2, by: UID.admin }));
+      await denied(removal(db.saInactive, { uid: UID.admin2, by: UID.saInactive }));
+      await denied(removal(db.saTenant, { bid: BIZ.acme, uid: UID.acmeAdmin }));
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  describe('The Super Admin cannot read shopper data', function () {
+    for (const bid of [BIZ.babli, BIZ.acme]) {
+      const shopper = bid === BIZ.babli ? UID.alice : UID.carol;
+      it(`${bid}: denies the Super Admin reading Users, Cart, Favorites and Orders`, async function () {
+        await denied(getDoc(doc(db.sa, bp(bid, `Users/${shopper}`))));
+        await denied(getDocs(collection(db.sa, bp(bid, 'Users'))));
+        await denied(getDocs(collection(db.sa, bp(bid, `Users/${shopper}/Cart`))));
+        await denied(getDocs(collection(db.sa, bp(bid, `Users/${shopper}/Favorites`))));
+        await denied(getDocs(collection(db.sa, bp(bid, 'Orders'))));
+        await denied(getDocs(query(collection(db.sa, bp(bid, 'Orders')), where('userId', '==', shopper))));
+        await denied(getDoc(doc(db.sa, bp(bid, `Orders/${bid === BIZ.babli ? ORDER.placed : ORDER.carol}`))));
+        await denied(getDocs(collection(db.sa, bp(bid, 'OrderAudits'))));
+      });
+
+      it(`${bid}: allows the Super Admin the business, Admins, AMC, integrations, audit and Stats`, async function () {
+        await allowed(getDoc(doc(db.sa, `Businesses/${bid}`)));
+        await allowed(getDocs(collection(db.sa, bp(bid, 'Admins'))));
+        await allowed(getDocs(collection(db.sa, bp(bid, 'AmcPeriods'))));
+        await allowed(getDocs(collection(db.sa, bp(bid, 'Integrations'))));
+        await allowed(getDocs(collection(db.sa, bp(bid, 'AuditLog'))));
+        await allowed(getDoc(doc(db.sa, bp(bid, 'Stats/summary'))));
+      });
+    }
+
+    it('an inactive Super Admin or one with a tenant token gets nothing', async function () {
+      await denied(getDocs(collection(db.saInactive, 'Businesses')));
+      await denied(getDocs(collection(db.saTenant, 'Businesses')));
+      await denied(getDocs(collection(db.saTenant, bp(BIZ.acme, 'Admins'))));
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  describe('Lock modes', function () {
+    it("lockMode 'admin': admin writes are refused, admin reads and shopper orders still work", async function () {
+      await lockBusiness(BIZ.babli, 'admin');
+      await denied(setDoc(doc(db.admin, B('Products/lockp')), { ...productMap('lockp'), ...stamp() }));
+      await denied(updateDoc(doc(db.admin, B('Products/p2')), { archived: true, ...stamp() }));
+      await denied(deleteDoc(doc(db.admin, B('Products/p3'))));
+      await denied(setDoc(doc(db.admin, B('Categories/kids')), { categoryId: 'kids', title: 'Kids', image: '', ...stamp() }));
+      await denied(deleteDoc(doc(db.admin, B('Categories/women'))));
+      await denied(updateDoc(doc(db.admin, B('Settings/store')), { shippingFee: 0, ...stamp() }));
+      await denied(updateDoc(doc(db.admin, B(`Orders/${ORDER.placed}`)), stageUpdate('confirmed')));
+      await denied(updateDoc(doc(db.admin, B(`Users/${UID.alice}`)), { accountStatus: 'restricted', ...stamp() }));
+      await denied(updateDoc(doc(db.admin, B('Integrations/cod')), { enabled: false, status: 'off', ...stamp() }));
+      await allowed(getDocs(collection(db.admin, B('Users'))));
+      await allowed(getDocs(collection(db.admin, B('Orders'))));
+      await allowed(getDoc(doc(db.admin, `Businesses/${BIZ.babli}`)));
+      await allowed(placeOrder(db.alice, UID.alice));
+    });
+
+    it("lockMode 'all': admin writes AND new orders are refused; the catalog stays readable", async function () {
+      await lockBusiness(BIZ.babli, 'all');
+      await denied(setDoc(doc(db.admin, B('Products/lockp')), { ...productMap('lockp'), ...stamp() }));
+      await denied(placeOrder(db.alice, UID.alice));
+      await denied(placeOrder(db.admin, UID.admin));
+      await allowed(getDocs(collection(db.anon, B('Products'))));
+      await allowed(getDoc(doc(db.anon, B('Public/profile'))));
+    });
+
+    it('locking babli does not affect acme', async function () {
+      await lockBusiness(BIZ.babli, 'all');
+      await allowed(setDoc(doc(db.adminB, bp(BIZ.acme, 'Products/okp')), { ...productMap('okp'), ...stamp(UID.acmeAdmin) }));
+      await allowed(placeOrder(db.shopperB, UID.carol, BIZ.acme));
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  describe('Cash on delivery gate on orders', function () {
+    it('allows an order while Integrations/cod is allowed and enabled', async function () {
+      await allowed(placeOrder(db.alice, UID.alice));
+    });
+
+    it('denies an order when COD is disabled by the admin', async function () {
+      await asRoot((root) => updateDoc(doc(root, B('Integrations/cod')), { enabled: false, status: 'off' }));
+      await denied(placeOrder(db.alice, UID.alice));
+    });
+
+    it('denies an order when COD is not allowed by the Super Admin', async function () {
+      await asRoot((root) => updateDoc(doc(root, B('Integrations/cod')), { allowed: false }));
+      await denied(placeOrder(db.alice, UID.alice));
+    });
+
+    it('denies an order when the business has no Integrations/cod document', async function () {
+      await asRoot((root) => deleteDoc(doc(root, B('Integrations/cod'))));
+      await denied(placeOrder(db.alice, UID.alice));
+    });
+
+    it('COD switched off in acme does not affect babli', async function () {
+      await asRoot((root) => updateDoc(doc(root, bp(BIZ.acme, 'Integrations/cod')), { enabled: false, status: 'off' }));
+      await denied(placeOrder(db.shopperB, UID.carol, BIZ.acme));
+      await allowed(placeOrder(db.alice, UID.alice));
+    });
+
+    it('denies an acme shopper placing an order in babli, and the reverse', async function () {
+      await denied(placeOrder(db.shopperB, UID.carol, BIZ.babli));
+      await denied(placeOrder(db.alice, UID.alice, BIZ.acme));
+    });
+
+    it("denies an order whose businessId is not the path's business", async function () {
+      await denied(placeOrder(db.alice, UID.alice, BIZ.babli, { businessId: BIZ.acme }));
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  describe('Integrations: Super Admin allows, admins enable and configure', function () {
+    const cod = (fs, bid = BIZ.babli) => doc(fs, bp(bid, 'Integrations/cod'));
+
+    it('allows the Super Admin to disallow COD, which forces enabled false', async function () {
+      await allowed(updateDoc(cod(db.sa), { allowed: false, enabled: false, status: 'off', ...stamp(UID.sa) }));
+    });
+
+    it('denies disallowing while leaving it enabled', async function () {
+      await denied(updateDoc(cod(db.sa), { allowed: false, ...stamp(UID.sa) }));
+    });
+
+    it('allows the Super Admin to change keysManagedBy', async function () {
+      await allowed(updateDoc(cod(db.sa), { keysManagedBy: 'superAdmin', ...stamp(UID.sa) }));
+    });
+
+    it('denies the Super Admin switching a provider on or changing its settings', async function () {
+      await asRoot((root) => updateDoc(doc(root, B('Integrations/cod')), { enabled: false, status: 'off' }));
+      await denied(updateDoc(cod(db.sa), { enabled: true, status: 'on', ...stamp(UID.sa) }));
+      await denied(updateDoc(cod(db.sa), { settings: { extraCharge: 10 }, ...stamp(UID.sa) }));
+    });
+
+    it('denies allowing a provider that is not available in the catalog', async function () {
+      await denied(updateDoc(doc(db.sa, B('Integrations/razorpay')), { allowed: true, ...stamp(UID.sa) }));
+    });
+
+    it('allows the Super Admin to create a switched-off integration for a business', async function () {
+      await asRoot((root) => deleteDoc(doc(root, bp(BIZ.acme, 'Integrations/cod'))));
+      await allowed(setDoc(cod(db.sa, BIZ.acme), codIntegration({ allowed: false, enabled: false, status: 'off', settings: {}, ...stamp(UID.sa) })));
+    });
+
+    it('denies the Super Admin creating an integration that is already enabled or inconsistent', async function () {
+      await asRoot((root) => deleteDoc(doc(root, bp(BIZ.acme, 'Integrations/cod'))));
+      await denied(setDoc(cod(db.sa, BIZ.acme), codIntegration({ ...stamp(UID.sa) })));
+      await denied(setDoc(cod(db.sa, BIZ.acme), codIntegration({ enabled: false, status: 'on', ...stamp(UID.sa) })));
+      await denied(setDoc(cod(db.sa, BIZ.acme), codIntegration({ enabled: false, status: 'off', providerId: 'x', ...stamp(UID.sa) })));
+    });
+
+    it('allows an admin to switch COD off and on (status mirrors enabled)', async function () {
+      await allowed(updateDoc(cod(db.admin), { enabled: false, status: 'off', ...stamp() }));
+      await allowed(updateDoc(cod(db.admin), { enabled: true, status: 'on', ...stamp() }));
+    });
+
+    it('denies a status that does not mirror enabled', async function () {
+      await denied(updateDoc(cod(db.admin), { enabled: false, status: 'on', ...stamp() }));
+    });
+
+    it('allows valid COD settings (extraCharge >= 0, maxOrderValue > 0 or null)', async function () {
+      await allowed(updateDoc(cod(db.admin), { settings: { extraCharge: 40, maxOrderValue: 5000 }, ...stamp() }));
+      await allowed(updateDoc(cod(db.admin), { settings: { extraCharge: 0, maxOrderValue: null }, ...stamp() }));
+      await allowed(updateDoc(cod(db.admin), { settings: { extraCharge: 25.5 }, ...stamp() }));
+    });
+
+    for (const [name, settings] of [
+      ['a negative extraCharge', { extraCharge: -1, maxOrderValue: null }],
+      ['extraCharge as text', { extraCharge: '40', maxOrderValue: null }],
+      ['maxOrderValue 0', { extraCharge: 0, maxOrderValue: 0 }],
+      ['an unknown setting', { extraCharge: 0, maxOrderValue: null, apiKey: 'secret' }],
+      ['settings that are not a map', 'cod'],
+    ]) {
+      it(`denies COD settings with ${name}`, async function () {
+        await denied(updateDoc(cod(db.admin), { settings, ...stamp() }));
+      });
+    }
+
+    it('denies admin changes while the provider is not allowed', async function () {
+      await asRoot((root) => updateDoc(doc(root, B('Integrations/cod')), { allowed: false, enabled: false, status: 'off' }));
+      await denied(updateDoc(cod(db.admin), { enabled: true, status: 'on', ...stamp() }));
+      await denied(updateDoc(cod(db.admin), { settings: { extraCharge: 10 }, ...stamp() }));
+    });
+
+    it('denies an admin changing allowed or keysManagedBy, or creating an integration', async function () {
+      await denied(updateDoc(cod(db.admin), { allowed: false, enabled: false, status: 'off', ...stamp() }));
+      await denied(updateDoc(cod(db.admin), { keysManagedBy: 'superAdmin', ...stamp() }));
+      await denied(updateDoc(doc(db.admin, B('Integrations/razorpay')), { allowed: true, ...stamp() }));
+      await denied(setDoc(doc(db.admin, B('Integrations/shiprocket')), codIntegration({ providerId: 'shiprocket', ...stamp() })));
+    });
+
+    it('denies the other business admin, shoppers and visitors writing integrations', async function () {
+      await denied(updateDoc(cod(db.adminB), { enabled: false, status: 'off', ...stamp(UID.acmeAdmin) }));
+      await denied(updateDoc(cod(db.alice), { enabled: false, status: 'off', ...stamp(UID.alice) }));
+      await denied(updateDoc(cod(db.anon), { enabled: false, status: 'off' }));
+    });
+
+    it('denies anyone deleting an integration', async function () {
+      await denied(deleteDoc(cod(db.sa)));
+      await denied(deleteDoc(cod(db.admin)));
+    });
+
+    it('lets shoppers of the business read integrations, not visitors', async function () {
+      await allowed(getDocs(collection(db.alice, B('Integrations'))));
+      await denied(getDoc(cod(db.anon)));
+      await denied(getDoc(cod(db.shopperB)));
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  describe('Audit logs are append-only', function () {
+    const auditCol = (fs, bid = BIZ.babli) => collection(fs, bp(bid, 'AuditLog'));
+
+    it('allows an admin entry (actorRole admin) and a Super Admin entry (actorRole superAdmin)', async function () {
+      await allowed(addDoc(auditCol(db.admin), auditEntry(UID.admin, 'admin', { action: 'product.update', businessId: BIZ.babli })));
+      await allowed(addDoc(auditCol(db.admin), auditEntry(UID.admin, 'admin')));   // businessId optional
+      await allowed(addDoc(auditCol(db.sa), auditEntry(UID.sa, 'superAdmin', { businessId: BIZ.babli })));
+    });
+
+    for (const [name, fs, entry] of [
+      ['an admin claiming actorRole superAdmin', 'admin', () => auditEntry(UID.admin, 'superAdmin')],
+      ["the Super Admin claiming actorRole admin", 'sa', () => auditEntry(UID.sa, 'admin')],
+      ['actorRole system', 'admin', () => auditEntry(UID.admin, 'system')],
+      ['someone else as actorUid', 'admin', () => auditEntry(UID.admin2, 'admin')],
+      ['a device-clock createdAt', 'admin', () => auditEntry(UID.admin, 'admin', { createdAt: Timestamp.now() })],
+      ['another businessId', 'admin', () => auditEntry(UID.admin, 'admin', { businessId: BIZ.acme })],
+      ['an unknown field', 'admin', () => auditEntry(UID.admin, 'admin', { secret: 'x' })],
+      ['details that are not a map', 'admin', () => auditEntry(UID.admin, 'admin', { details: 'x' })],
+      ['an empty action', 'admin', () => auditEntry(UID.admin, 'admin', { action: '' })],
+      ['a shopper as actor', 'alice', () => auditEntry(UID.alice, 'admin')],
+      ['the acme admin in babli', 'adminB', () => auditEntry(UID.acmeAdmin, 'admin')],
+      ['the old-claim user', 'oldClaim', () => auditEntry(UID.oldClaim, 'admin')],
+    ]) {
+      it(`denies an entry with ${name}`, async function () {
+        await denied(addDoc(auditCol(db[fs]), entry()));
+      });
+    }
+
+    it('denies updating or deleting an entry, even for the Super Admin', async function () {
+      await denied(updateDoc(doc(db.admin, B('AuditLog/a1')), { action: 'edited' }));
+      await denied(deleteDoc(doc(db.admin, B('AuditLog/a1'))));
+      await denied(updateDoc(doc(db.sa, B('AuditLog/a1')), { action: 'edited' }));
+      await denied(deleteDoc(doc(db.sa, B('AuditLog/a1'))));
+    });
+
+    it('PlatformAuditLog: Super Admin appends and reads; nobody edits; admins and shoppers have no access', async function () {
+      await allowed(addDoc(collection(db.sa, 'PlatformAuditLog'), auditEntry(UID.sa, 'superAdmin', { businessId: BIZ.acme })));
+      await allowed(getDocs(collection(db.sa, 'PlatformAuditLog')));
+      await denied(updateDoc(doc(db.sa, 'PlatformAuditLog/pa1'), { action: 'edited' }));
+      await denied(deleteDoc(doc(db.sa, 'PlatformAuditLog/pa1')));
+      await denied(addDoc(collection(db.admin, 'PlatformAuditLog'), auditEntry(UID.admin, 'admin')));
+      await denied(getDocs(collection(db.admin, 'PlatformAuditLog')));
+      await denied(getDocs(collection(db.alice, 'PlatformAuditLog')));
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  describe('Businesses/{bid}, Public/profile and Settings/store', function () {
+    const NEW = 'newco';
+    function createBusiness(fs, { bid = NEW, tenantId = 'newco-t3', biz = {}, profile = {}, withProfile = true } = {}) {
+      const batch = writeBatch(fs);
+      batch.set(doc(fs, `Businesses/${bid}`), businessDoc(bid, tenantId, {
+        createdAt: serverTimestamp(), createdBy: UID.sa, ...stamp(UID.sa), ...biz,
+      }));
+      if (withProfile) batch.set(doc(fs, bp(bid, 'Public/profile')), publicProfile(bid, { ...stamp(UID.sa), ...profile }));
+      return batch.commit();
+    }
+
+    function setLock(fs, { bid = BIZ.babli, status = 'locked', lockMode = 'admin', lockReason = 'AMC unpaid', withProfile = true, profile = {} } = {}) {
+      const batch = writeBatch(fs);
+      batch.update(doc(fs, `Businesses/${bid}`), { status, lockMode, lockReason, ...stamp(UID.sa) });
+      if (withProfile) batch.update(doc(fs, bp(bid, 'Public/profile')), { status, lockMode, ...stamp(UID.sa), ...profile });
+      return batch.commit();
+    }
+
+    it('allows the Super Admin to create a business with its public profile in one batch', async function () {
+      await allowed(createBusiness(db.sa));
+    });
+
+    it('denies creating a business without its public profile', async function () {
+      await denied(createBusiness(db.sa, { withProfile: false }));
+    });
+
+    for (const [name, options] of [
+      ["the project pool (tenantId '') that babli holds", { tenantId: '' }],
+      ['an invalid id (upper case)', { bid: 'NewCo' }],
+      ['an invalid id (too short)', { bid: 'ab' }],
+      ['businessId different from the doc id', { biz: { businessId: 'other' } }],
+      ['status locked without a lock mode', { biz: { status: 'locked' } }],
+      ['a device-clock createdAt', { biz: { createdAt: Timestamp.now() } }],
+      ['an unknown field', { biz: { plan: 'gold' } }],
+      ['an unknown amc state', { biz: { amc: { state: 'great' } } }],
+      ['a profile that is shown open while the business is locked', { biz: { status: 'locked', lockMode: 'all', lockReason: 'x' } }],
+    ]) {
+      it(`denies creating a business with ${name}`, async function () {
+        await denied(createBusiness(db.sa, options));
+      });
+    }
+
+    it('denies admins, shoppers and the old-claim user creating a business', async function () {
+      await denied(createBusiness(db.admin));
+      await denied(createBusiness(db.alice));
+      await denied(createBusiness(db.oldClaim));
+    });
+
+    it('allows the Super Admin to lock and unlock with the profile in the same batch', async function () {
+      await allowed(setLock(db.sa, { lockMode: 'all' }));
+      await allowed(setLock(db.sa, { status: 'active', lockMode: '', lockReason: '' }));
+    });
+
+    it('denies a lock without the profile, without a reason, or with a mismatching profile', async function () {
+      await denied(setLock(db.sa, { withProfile: false }));
+      await denied(setLock(db.sa, { lockReason: '  ' }));
+      await denied(setLock(db.sa, { profile: { lockMode: 'all' } }));
+      await denied(setLock(db.sa, { status: 'active', lockMode: 'admin' }));
+    });
+
+    it('allows the Super Admin to rename a business and update its AMC summary without touching the profile', async function () {
+      await allowed(updateDoc(doc(db.sa, `Businesses/${BIZ.acme}`), {
+        name: 'Acme Stores', 'amc.state': 'expiring', 'amc.endDate': '2026-12-01', ...stamp(UID.sa),
+      }));
+    });
+
+    it('denies the Super Admin changing createdAt/createdBy or the business id', async function () {
+      await denied(updateDoc(doc(db.sa, `Businesses/${BIZ.acme}`), { createdBy: UID.admin, ...stamp(UID.sa) }));
+      await denied(updateDoc(doc(db.sa, `Businesses/${BIZ.acme}`), { businessId: 'other', ...stamp(UID.sa) }));
+    });
+
+    it("denies moving acme to the project pool; allows babli to keep tenantId ''", async function () {
+      await denied(updateDoc(doc(db.sa, `Businesses/${BIZ.acme}`), { tenantId: '', ...stamp(UID.sa) }));
+      await allowed(updateDoc(doc(db.sa, `Businesses/${BIZ.babli}`), { name: 'Babli', ...stamp(UID.sa) }));
+    });
+
+    it('denies an admin writing their own business document (lock, tenant, name)', async function () {
+      await denied(updateDoc(doc(db.admin, `Businesses/${BIZ.babli}`), { name: 'Mine', ...stamp() }));
+      await denied(setLock(db.admin, { status: 'active', lockMode: '', lockReason: '' }));
+      await denied(deleteDoc(doc(db.sa, `Businesses/${BIZ.babli}`)));
+    });
+
+    it('denies the Public/profile being written by an admin, or out of step with the business', async function () {
+      await denied(updateDoc(doc(db.admin, B('Public/profile')), { name: 'X', ...stamp() }));
+      await denied(updateDoc(doc(db.sa, B('Public/profile')), { status: 'locked', lockMode: 'all', ...stamp(UID.sa) }));
+      await allowed(updateDoc(doc(db.sa, B('Public/profile')), { name: 'Babli Fashions', supportPhone: '+91 1', ...stamp(UID.sa) }));
+      await denied(setDoc(doc(db.sa, B('Public/other')), publicProfile(BIZ.babli, stamp(UID.sa))));
+    });
+
+    it('allows an admin to save Settings/store; denies invalid values, shoppers and other businesses', async function () {
+      const settings = (fs, overrides = {}, uid = UID.admin) => updateDoc(doc(fs, B('Settings/store')), { ...overrides, ...stamp(uid) });
+      await allowed(settings(db.admin, { shippingFee: 49, freeShippingAbove: 999, contactEmail: 'shop@babli.example', contactPhone: '+91 2' }));
+      await allowed(settings(db.admin, { freeShippingAbove: null }));
+      await denied(settings(db.admin, { shippingFee: -1 }));
+      await denied(settings(db.admin, { shippingFee: '99' }));
+      await denied(settings(db.admin, { freeShippingAbove: 'none' }));
+      await denied(settings(db.admin, { theme: 'dark' }));
+      await denied(updateDoc(doc(db.admin, B('Settings/store')), { shippingFee: 10 }));
+      await denied(settings(db.alice, { shippingFee: 0 }, UID.alice));
+      await denied(settings(db.adminB, { shippingFee: 0 }, UID.acmeAdmin));
+      await denied(setDoc(doc(db.admin, B('Settings/secret')), { shippingFee: 0, ...stamp() }));
+    });
+
+    it('allows the Super Admin to create Settings/store for a new business', async function () {
+      await createBusiness(db.sa);
+      await allowed(setDoc(doc(db.sa, bp(NEW, 'Settings/store')), { shippingFee: 99, freeShippingAbove: null, ...stamp(UID.sa) }));
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  describe('AMC periods, payments and receipt numbers', function () {
+    const period = (overrides = {}) => ({
+      startDate: '2027-04-01', endDate: '2028-03-31', amount: 15000, paidAmount: 0, paymentStatus: 'unpaid',
+      notes: 'Renewal', paymentLinkUrl: 'https://rzp.io/l/abc123',
+      createdAt: serverTimestamp(), createdBy: UID.sa, ...stamp(UID.sa), ...overrides,
+    });
+
+    function recordPayment(fs, { bid = BIZ.babli, receiptNo = 'AMC/26-27/0005', counter = { next: 6 }, counterId = 'receipt_26-27', payment = {}, bump = true, createCounter = false } = {}) {
+      const batch = writeBatch(fs);
+      if (bump) {
+        const ref = doc(fs, `PlatformCounters/${counterId}`);
+        if (createCounter) batch.set(ref, counter);
+        else batch.update(ref, counter);
+      }
+      batch.set(doc(collection(fs, bp(bid, 'AmcPayments'))), {
+        periodId: 'p2026', amount: 5000, mode: 'upi', reference: 'UPI 42', receivedAt: Timestamp.now(),
+        receiptNo, recordedBy: UID.sa, createdAt: serverTimestamp(), ...payment,
+      });
+      batch.update(doc(fs, bp(bid, 'AmcPeriods/p2026')), { paidAmount: 17000, ...stamp(UID.sa) });
+      return batch.commit();
+    }
+
+    it('allows the Super Admin to create a period with a payment link and update it', async function () {
+      await allowed(setDoc(doc(db.sa, B('AmcPeriods/p2027')), period()));
+      await allowed(updateDoc(doc(db.sa, B('AmcPeriods/p2027')), { paymentLinkUrl: '', paymentStatus: 'paid', paidAmount: 15000, ...stamp(UID.sa) }));
+    });
+
+    for (const [name, overrides] of [
+      ['an http payment link', { paymentLinkUrl: 'http://rzp.io/l/x' }],
+      ['an end date before the start date', { endDate: '2027-01-01' }],
+      ['a date that is not YYYY-MM-DD', { startDate: '01/04/2027' }],
+      ['a negative amount', { amount: -1 }],
+      ['an unknown payment status', { paymentStatus: 'overdue' }],
+      ['an unknown field', { discount: 10 }],
+      ['no stamp', { updatedAt: Timestamp.now() }],
+    ]) {
+      it(`denies a period with ${name}`, async function () {
+        await denied(setDoc(doc(db.sa, B('AmcPeriods/p2027')), period(overrides)));
+      });
+    }
+
+    it('denies admins writing periods; lets them read periods and payments', async function () {
+      await denied(setDoc(doc(db.admin, B('AmcPeriods/p2027')), period({ createdBy: UID.admin, ...stamp() })));
+      await denied(updateDoc(doc(db.admin, B('AmcPeriods/p2026')), { paymentStatus: 'paid', ...stamp() }));
+      await allowed(getDocs(collection(db.admin, B('AmcPeriods'))));
+      await allowed(getDocs(collection(db.admin, B('AmcPayments'))));
+      await denied(getDocs(collection(db.alice, B('AmcPeriods'))));
+      await denied(getDocs(collection(db.adminB, B('AmcPayments'))));
+    });
+
+    it('allows a payment whose receipt number comes from the counter in the same batch', async function () {
+      await allowed(recordPayment(db.sa));
+    });
+
+    it('allows the first receipt of a new financial year (counter created with next 2)', async function () {
+      await allowed(recordPayment(db.sa, { receiptNo: 'AMC/27-28/0001', counterId: 'receipt_27-28', counter: { next: 2 }, createCounter: true }));
+    });
+
+    it('denies a payment without bumping the counter, with a reused number, or a skipped one', async function () {
+      await denied(recordPayment(db.sa, { bump: false }));
+      await denied(recordPayment(db.sa, { receiptNo: 'AMC/26-27/0004', counter: { next: 6 } }));
+      await denied(recordPayment(db.sa, { receiptNo: 'AMC/26-27/0006', counter: { next: 7 } }));
+      await denied(recordPayment(db.sa, { receiptNo: 'RCPT-0005' }));
+    });
+
+    it('denies a payment for a missing period, with a bad mode, or recorded by someone else', async function () {
+      await denied(recordPayment(db.sa, { payment: { periodId: 'nope' } }));
+      await denied(recordPayment(db.sa, { payment: { mode: 'crypto' } }));
+      await denied(recordPayment(db.sa, { payment: { recordedBy: 'system' } }));
+      await denied(recordPayment(db.sa, { payment: { amount: 0 } }));
+    });
+
+    it('denies editing or deleting a payment, and admins recording one', async function () {
+      await denied(updateDoc(doc(db.sa, B('AmcPayments/pay1')), { amount: 1 }));
+      await denied(deleteDoc(doc(db.sa, B('AmcPayments/pay1'))));
+      await denied(recordPayment(db.admin, { payment: { recordedBy: UID.admin } }));
+    });
+
+    it('PlatformCounters: Super Admin reads and bumps by exactly 1; nobody else', async function () {
+      await allowed(getDoc(doc(db.sa, 'PlatformCounters/receipt_26-27')));
+      await allowed(updateDoc(doc(db.sa, 'PlatformCounters/receipt_26-27'), { next: 6 }));
+      await denied(updateDoc(doc(db.sa, 'PlatformCounters/receipt_26-27'), { next: 8 }));
+      await denied(updateDoc(doc(db.sa, 'PlatformCounters/receipt_26-27'), { next: 5 }));
+      await denied(setDoc(doc(db.sa, 'PlatformCounters/other'), { next: 1 }));
+      await denied(deleteDoc(doc(db.sa, 'PlatformCounters/receipt_26-27')));
+      await denied(getDoc(doc(db.admin, 'PlatformCounters/receipt_26-27')));
+      await denied(updateDoc(doc(db.admin, 'PlatformCounters/receipt_26-27'), { next: 6 }));
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  describe('Platform documents', function () {
+    const branding = (overrides = {}) => ({
+      platformName: 'Acme Platform', logoUrl: 'https://cdn.example/logo.png',
+      copyrightText: '© 2026 Acme Platform. All rights reserved.', poweredByText: 'Powered by Acme Platform',
+      supportEmail: 'help@platform.example', supportPhone: '+91 3', termsUrl: '', privacyUrl: 'https://platform.example/privacy',
+      ...stamp(UID.sa), ...overrides,
+    });
+    const defaults = (overrides = {}) => ({
+      reminderDaysBefore: [30, 15, 7, 1, 0], reminderRepeatAfterDays: 7, keyExpiryDays: 30, defaultShippingFee: 99,
+      ...stamp(UID.sa), ...overrides,
+    });
+
+    it('PlatformSettings/branding: public read; the Super Admin writes it (stamped)', async function () {
+      await allowed(getDoc(doc(db.anon, 'PlatformSettings/branding')));
+      await allowed(setDoc(doc(db.sa, 'PlatformSettings/branding'), branding()));
+      await denied(setDoc(doc(db.sa, 'PlatformSettings/branding'), branding({ logoUrl: 'javascript:alert(1)' })));
+      await denied(setDoc(doc(db.sa, 'PlatformSettings/branding'), branding({ platformName: '' })));
+      await denied(setDoc(doc(db.sa, 'PlatformSettings/branding'), branding({ updatedBy: UID.admin })));
+      await denied(setDoc(doc(db.sa, 'PlatformSettings/branding'), branding({ secret: 'x' })));
+      await denied(setDoc(doc(db.admin, 'PlatformSettings/branding'), branding(stamp(UID.admin))));
+      await denied(getDocs(collection(db.anon, 'PlatformSettings')));
+    });
+
+    it('PlatformSettings/defaults: Super Admin only', async function () {
+      await allowed(getDoc(doc(db.sa, 'PlatformSettings/defaults')));
+      await denied(getDoc(doc(db.admin, 'PlatformSettings/defaults')));
+      await denied(getDoc(doc(db.anon, 'PlatformSettings/defaults')));
+      await allowed(setDoc(doc(db.sa, 'PlatformSettings/defaults'), defaults({ keyExpiryDays: 14 })));
+      await denied(setDoc(doc(db.sa, 'PlatformSettings/defaults'), defaults({ keyExpiryDays: 0 })));
+      await denied(setDoc(doc(db.sa, 'PlatformSettings/defaults'), defaults({ defaultShippingFee: -5 })));
+      await denied(setDoc(doc(db.admin, 'PlatformSettings/defaults'), defaults(stamp(UID.admin))));
+      await denied(setDoc(doc(db.sa, 'PlatformSettings/other'), defaults()));
+    });
+
+    it('IntegrationCatalog: signed-in users read; the Super Admin writes valid entries', async function () {
+      await allowed(getDocs(collection(db.alice, 'IntegrationCatalog')));
+      await allowed(getDocs(collection(db.shopperB, 'IntegrationCatalog')));
+      await denied(getDocs(collection(db.anon, 'IntegrationCatalog')));
+      const entry = { name: 'Shiprocket', category: 'shipping', status: 'coming_soon', needsKeys: true, description: 'Shipping', ...stamp(UID.sa) };
+      await allowed(setDoc(doc(db.sa, 'IntegrationCatalog/shiprocket'), entry));
+      await denied(setDoc(doc(db.sa, 'IntegrationCatalog/x'), { ...entry, category: 'crm' }));
+      await denied(setDoc(doc(db.admin, 'IntegrationCatalog/x'), { ...entry, ...stamp() }));
+      await denied(deleteDoc(doc(db.sa, 'IntegrationCatalog/cod')));
+    });
+
+    it('Tenants: no client access at all, not even the Super Admin', async function () {
+      await denied(getDoc(doc(db.sa, 'Tenants/_default')));
+      await denied(getDocs(collection(db.sa, 'Tenants')));
+      await denied(setDoc(doc(db.sa, 'Tenants/x-t1'), { businessId: 'x' }));
+      await denied(getDoc(doc(db.adminB, `Tenants/${TENANT.acme}`)));
+    });
+
+    it('PlatformAdmins: own record readable, Super Admin lists, nobody writes', async function () {
+      await allowed(getDoc(doc(db.sa, `PlatformAdmins/${UID.sa}`)));
+      await allowed(getDoc(doc(db.alice, `PlatformAdmins/${UID.alice}`)));      // missing: "not a Super Admin"
+      await allowed(getDoc(doc(db.saInactive, `PlatformAdmins/${UID.saInactive}`)));
+      await denied(getDoc(doc(db.alice, `PlatformAdmins/${UID.sa}`)));
+      await allowed(getDocs(collection(db.sa, 'PlatformAdmins')));
+      await denied(getDocs(collection(db.admin, 'PlatformAdmins')));
+      await denied(setDoc(doc(db.alice, `PlatformAdmins/${UID.alice}`), { active: true }));
+      await denied(updateDoc(doc(db.saInactive, `PlatformAdmins/${UID.saInactive}`), { active: true }));
+      await denied(setDoc(doc(db.sa, 'PlatformAdmins/friend'), { active: true }));
+    });
+
+    it('Reserved collections (PlatformStats, Reminders, MailQueue, WebhookEvents, AmcPaymentLinks, Stats) are not writable', async function () {
+      await denied(setDoc(doc(db.sa, 'PlatformStats/summary'), { businessCount: 1 }));
+      await denied(setDoc(doc(db.sa, 'Reminders/r1'), { businessId: 'babli' }));
+      await denied(setDoc(doc(db.sa, 'MailQueue/m1'), { to: ['x@example.com'] }));
+      await denied(getDoc(doc(db.sa, 'MailQueue/m1')));
+      await denied(setDoc(doc(db.sa, 'WebhookEvents/w1'), { type: 'x' }));
+      await denied(setDoc(doc(db.sa, B('AmcPaymentLinks/l1')), { periodId: 'p2026' }));
+      await denied(setDoc(doc(db.admin, B('Stats/summary')), { orderCount: 0 }));
+      await allowed(getDoc(doc(db.sa, 'PlatformStats/summary')));
+    });
+
+    it('Ages: global, public read, no writes', async function () {
+      await allowed(getDocs(collection(db.anon, 'Ages')));
+      await allowed(getDocs(collection(db.shopperB, 'Ages')));
+      await denied(setDoc(doc(db.sa, 'Ages/a9'), { value: '65+' }));
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  describe('Legacy top-level paths (read-only for the old admin check)', function () {
+    const LEGACY_READS = [
+      ['Products', (fs) => getDocs(collection(fs, 'Products'))],
+      ['Categories', (fs) => getDocs(collection(fs, 'Categories'))],
+      ['Banners', (fs) => getDocs(collection(fs, 'Banners'))],
+      ['Users', (fs) => getDocs(collection(fs, 'Users'))],
+      ['a profile', (fs) => getDoc(doc(fs, `Users/${UID.alice}`))],
+      ['a cart', (fs) => getDocs(collection(fs, `Users/${UID.alice}/Cart`))],
+      ['favorites', (fs) => getDocs(collection(fs, `Users/${UID.alice}/Favorites`))],
+      ['orders', (fs) => getDocs(collection(fs, `Users/${UID.alice}/Orders`))],
+      ['OrderAudits', (fs) => getDocs(collection(fs, 'OrderAudits'))],
+      ['AdminAuditLog', (fs) => getDocs(collection(fs, 'AdminAuditLog'))],
+    ];
+
+    for (const [name, read] of LEGACY_READS) {
+      it(`allows the old admin (claim + root role) to read legacy ${name}; denies everyone else`, async function () {
+        await allowed(read(db.oldClaim));
+        for (const actor of ['anon', 'shopperA', 'adminA', 'sa', 'oldClaimTenant', 'adminB']) {
+          await denied(read(db[actor]));
+        }
+      });
+    }
+
+    it('denies every client write to legacy paths, even for the old admin', async function () {
+      await denied(setDoc(doc(db.oldClaim, 'Products/p9'), { ...productMap('p9'), ...stamp(UID.oldClaim) }));
+      await denied(updateDoc(doc(db.oldClaim, 'Categories/men'), { title: 'X' }));
+      await denied(deleteDoc(doc(db.oldClaim, 'Banners/b1')));
+      await denied(updateDoc(doc(db.oldClaim, `Users/${UID.alice}`), { accountStatus: 'disabled' }));
+      await denied(addDoc(collection(db.alice, `Users/${UID.alice}/Cart`), cartItem()));
+      await denied(addDoc(collection(db.alice, `Users/${UID.alice}/Orders`), { products: [] }));
+      await denied(setDoc(doc(db.alice, `Users/${UID.alice}`), { firstName: 'A' }));
+      await denied(setDoc(doc(db.oldClaim, 'AdminAuditLog/x'), { action: 'fake' }));
+    });
+
+    it("denies the old admin's collectionGroup('Orders') query (no {path=**} rule)", async function () {
+      await denied(getDocs(collectionGroup(db.oldClaim, 'Orders')));
+    });
+  });
+});

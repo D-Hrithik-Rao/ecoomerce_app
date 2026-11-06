@@ -10,11 +10,12 @@
 
 import assert from 'node:assert/strict';
 import { Timestamp } from 'firebase/firestore';
-import { COLORS, FIRESTORE_EMULATOR, PROJECT_ID, UID, skuFor } from './helpers.mjs';
+import { BIZ, COLORS, FIRESTORE_EMULATOR, PROJECT_ID, STAGE_TITLES, UID, codeFromOrderId, skuFor } from './helpers.mjs';
 
 const b64url = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
 
-export function mockIdToken(uid, claims = {}) {
+/** `tenant` sets firebase.tenant like an Identity Platform tenant user's token. */
+export function mockIdToken(uid, claims = {}, tenant = '') {
   const now = Math.floor(Date.now() / 1000);
   return [
     b64url({ alg: 'none', type: 'JWT' }),
@@ -26,7 +27,8 @@ export function mockIdToken(uid, claims = {}) {
       auth_time: now,
       sub: uid,
       user_id: uid,
-      firebase: { sign_in_provider: 'password', identities: {} },
+      email: `${uid}@example.com`,
+      firebase: { sign_in_provider: 'password', identities: {}, ...(tenant ? { tenant } : {}) },
       ...claims,
     }),
     '',
@@ -69,8 +71,8 @@ const documentsRoot = `projects/${PROJECT_ID}/databases/(default)/documents`;
  *  mode 'update': the document must exist; only `fields` change (like update())
  *  serverTimeFields: fields set to FieldValue.serverTimestamp()
  */
-export async function restWrite({ uid, claims = {}, path, fields, mode = 'create', serverTimeFields = [] }) {
-  return restBatch({ uid, claims, writes: [restWriteOf({ path, fields, mode, serverTimeFields })] });
+export async function restWrite({ uid, claims = {}, tenant = '', path, fields, mode = 'create', serverTimeFields = [] }) {
+  return restBatch({ uid, claims, tenant, writes: [restWriteOf({ path, fields, mode, serverTimeFields })] });
 }
 
 /** One write of a commit; the options are those of restWrite. */
@@ -92,9 +94,9 @@ export function restWriteOf({ path, fields, mode = 'create', serverTimeFields = 
  * request that is too large gets a definite answer (the JS SDK keeps retrying
  * it).
  */
-export async function restBatch({ uid, claims = {}, writes }) {
+export async function restBatch({ uid, claims = {}, tenant = '', writes }) {
   const headers = { 'Content-Type': 'application/json' };
-  if (uid) headers.Authorization = `Bearer ${mockIdToken(uid, claims)}`;
+  if (uid) headers.Authorization = `Bearer ${mockIdToken(uid, claims, tenant)}`;
   const url = `http://${FIRESTORE_EMULATOR.host}:${FIRESTORE_EMULATOR.port}/v1/${documentsRoot}:commit`;
   const response = await fetch(url, { method: 'POST', headers, body: JSON.stringify({ writes }) });
   return { status: response.status, body: await response.text() };
@@ -132,8 +134,11 @@ export function dartCartFields() {
   };
 }
 
-/** OrderRegistrationReq.toMap() with Dart doubles. */
-export function dartOrderFields() {
+/**
+ * The Spark-mode checkout order with Dart doubles (createdAt is sent as a
+ * server-time transform: serverTimeFields ['createdAt']).
+ */
+export function dartOrderFields(orderId, uid = UID.alice, bid = BIZ.babli) {
   const line = (i) => v.map({
     productId: v.str(`p${i}`),
     productTitle: v.str(`Product ${i}`),
@@ -152,6 +157,18 @@ export function dartOrderFields() {
     itemCount: v.int(2),
     totalPrice: v.dbl(2097),
     shippingAddress: v.str(''),
+    userId: v.str(uid),
+    businessId: v.str(bid),
+    paymentMethod: v.str('cod'),
+    shippingFee: v.dbl(99),
+    codCharge: v.dbl(0),
+    code: v.str(codeFromOrderId(orderId)),
+    status: v.str('placed'),
+    orderStatus: v.arr(['placed', 'confirmed', 'shipped', 'delivered'].map((stage, i) => v.map({
+      title: v.str(STAGE_TITLES[stage]),
+      done: v.bool(i === 0),
+      createdDate: v.ts(new Date()),
+    }))),
   };
 }
 
