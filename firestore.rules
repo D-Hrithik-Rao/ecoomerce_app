@@ -1,0 +1,514 @@
+rules_version = '2';
+
+// =============================================================================
+//  Babli Fashions - Cloud Firestore security rules
+// =============================================================================
+//
+//  HOW TO READ THIS FILE
+//  - Everything is DENIED unless an `allow` line below permits it.
+//  - `read` means get (one document) + list (queries and count()).
+//    `write` means create + update + delete.
+//  - Rules are not filters: a query is refused unless EVERY document it could
+//    return is readable. That is why the catalog is readable without conditions.
+//  - When several `allow` lines match, access is granted if ANY of them is true.
+//    Never add a broad `match /{document=**} { allow read, write: ... }` block
+//    (for example the console's "test mode" rule): it would reopen everything.
+//
+//  WHO IS WHO
+//  - Visitor:  not signed in. Can only browse the catalog (Products,
+//              Categories) and read the age ranges shown on the signup screen.
+//  - Customer: any signed-in user. Can read and write only their own profile,
+//              cart, favorites and orders, within the limits below.
+//  - Admin:    a signed-in user with BOTH
+//                1. the custom claim `admin: true` in their ID token (only
+//                   server code using the Firebase Admin SDK can set it), and
+//                2. `role: 'admin'` on their own Users/{uid} document (only
+//                   server code can write `role`; no app can).
+//              Removing either one revokes admin access at once, even though an
+//              ID token keeps its claims for up to an hour.
+//
+//  ACCOUNT STATUS (Users/{uid}.accountStatus, changed by admins only)
+//  - active      (also when the field or the whole profile is missing)
+//                Full access.
+//  - restricted  Can browse and use the cart and favorites, cannot order.
+//  - disabled    Cannot write cart, favorites or orders.
+//  - deleted     Tombstone written by the deleteUserAccount Cloud Function.
+//                Treated like disabled, and no app can change it.
+//  Any other value is treated as blocked.
+//
+//  ADMIN WRITES must include `updatedAt: FieldValue.serverTimestamp()` and
+//  `updatedBy: <the admin's uid>` so every change records who made it and when.
+//
+//  Cloud Functions and the tool/admin scripts use the Admin SDK, which bypasses
+//  these rules. They are trusted server code and must do their own checks.
+//
+//  DEPLOY (manual, after the emulator tests pass):
+//    firebase deploy --only firestore:rules --project hrecom-cf66a
+//  This replaces the whole ruleset in the Firebase console, test mode included.
+//  Tests: cd firebase_tests && npm install && npm test
+// =============================================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // -------------------------------------------------------------------------
+    //  Who is asking
+    // -------------------------------------------------------------------------
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function userDoc(userId) {
+      return /databases/$(database)/documents/Users/$(userId);
+    }
+
+    // The claim is checked first, so requests from customers never trigger the
+    // extra document read.
+    function isAdmin() {
+      return isSignedIn()
+        && request.auth.token.get('admin', false) == true
+        && exists(userDoc(request.auth.uid))
+        && get(userDoc(request.auth.uid)).data.get('role', '') == 'admin';
+    }
+
+    // A missing profile document or a missing field counts as 'active', so a
+    // customer whose signup profile write failed is not locked out.
+    function accountStatus(userId) {
+      return exists(userDoc(userId))
+        ? get(userDoc(userId)).data.get('accountStatus', 'active')
+        : 'active';
+    }
+
+    // Allow-lists: unknown values ('deleted', typos) are refused.
+    function canUseCart(userId) {          // Cart and Favorites
+      return accountStatus(userId) in ['active', 'restricted'];
+    }
+
+    function canPlaceOrder(userId) {       // Orders
+      return accountStatus(userId) == 'active';
+    }
+
+    // Admin writes must record when (server time) and who.
+    function stampedByAdmin(data) {
+      return data.updatedAt == request.time
+        && data.updatedBy == request.auth.uid;
+    }
+
+    // -------------------------------------------------------------------------
+    //  Users/{uid} - customer profile
+    // -------------------------------------------------------------------------
+
+    function validName(v)   { return v is string && v.size() <= 256; }
+    function validGender(v) { return v is int && v in [1, 2]; }      // 1 = Men, 2 = Women
+    function validAge(v)    { return v is string && v.size() <= 64; } // '' or an Ages value
+
+    // Exactly what the app writes at signup:
+    // {firstName, lastName, email, gender, age, image: null, userId}.
+    // Kept permissive within those types: signup creates the sign-in account
+    // first, so refusing this write would leave an account without a profile.
+    // `role` and `accountStatus` can never be written by the customer.
+    // The profile email must be the account's own sign-in email (admins see
+    // it as the customer's identity), and the image must be empty: the app
+    // never sets one, and an arbitrary URL shown to admins could be used as a
+    // tracking pixel.
+    function validSignup(userId) {
+      let d = request.resource.data;
+      return d.keys().hasAll(['firstName', 'lastName', 'email', 'gender', 'age', 'userId'])
+        && d.keys().hasOnly(['firstName', 'lastName', 'email', 'gender', 'age', 'image', 'userId'])
+        && validName(d.firstName)
+        && validName(d.lastName)
+        && d.email is string && d.email.size() <= 320
+        && request.auth.token.get('email', null) is string
+        && d.email.lower() == request.auth.token.email.lower()
+        && validGender(d.gender)
+        && validAge(d.age)
+        && (!('image' in d) || d.image == null)
+        && d.userId == userId;
+    }
+
+    // A customer may only change their name, gender and age (no app screen does
+    // this today). Never: email, userId, image, role, accountStatus.
+    function validOwnerProfileUpdate() {
+      let after = request.resource.data;
+      let changed = after.diff(resource.data).affectedKeys();
+      return changed.hasOnly(['firstName', 'lastName', 'gender', 'age'])
+        && resource.data.get('accountStatus', 'active') in ['active', 'restricted']
+        && (!changed.hasAny(['firstName']) || validName(after.firstName))
+        && (!changed.hasAny(['lastName'])  || validName(after.lastName))
+        && (!changed.hasAny(['gender'])    || validGender(after.gender))
+        && (!changed.hasAny(['age'])       || validAge(after.age));
+    }
+
+    // Admins may edit name, gender and age, and set the account status.
+    // Only the fields being changed are checked, so older profiles with
+    // incomplete data can still be edited or restricted.
+    // - accountStatus: only 'active', 'restricted' or 'disabled' ('deleted' is
+    //   written by the deleteUserAccount Cloud Function only).
+    // - No status change on your own account or on another admin (prevents
+    //   lock-outs; demote the admin through setAdminRole first).
+    // - Deleted-account tombstones cannot be edited.
+    // - `role`, `email`, `userId` and `image` can never be changed here.
+    function validAdminUserUpdate(userId) {
+      let before = resource.data;
+      let after = request.resource.data;
+      let changed = after.diff(before).affectedKeys();
+      return changed.hasOnly(['firstName', 'lastName', 'gender', 'age',
+                              'accountStatus', 'statusReason', 'updatedAt', 'updatedBy'])
+        && before.get('accountStatus', 'active') != 'deleted'
+        && (!changed.hasAny(['firstName']) || validName(after.firstName))
+        && (!changed.hasAny(['lastName'])  || validName(after.lastName))
+        && (!changed.hasAny(['gender'])    || validGender(after.gender))
+        && (!changed.hasAny(['age'])       || validAge(after.age))
+        && (!changed.hasAny(['accountStatus'])
+            || (after.accountStatus in ['active', 'restricted', 'disabled']
+                && userId != request.auth.uid
+                && before.get('role', '') != 'admin'))
+        && (!changed.hasAny(['statusReason'])
+            || (after.statusReason is string && after.statusReason.size() <= 500))
+        && stampedByAdmin(after);
+    }
+
+    // -------------------------------------------------------------------------
+    //  Users/{uid}/Cart/{id} - exactly the 9 fields "Add to bag" writes
+    // -------------------------------------------------------------------------
+
+    // productPrice is the list price, totalPrice the discounted price x quantity.
+    // Prices are checked with `number` (not `float`) because whole-number
+    // prices can arrive as integers. Prices are not recomputed here.
+    function validCartItem() {
+      let d = request.resource.data;
+      return d.keys().hasAll(['productId', 'productTitle', 'productQuantity', 'productColor',
+                              'productSize', 'productPrice', 'totalPrice', 'productImage', 'createdDate'])
+        && d.keys().hasOnly(['productId', 'productTitle', 'productQuantity', 'productColor',
+                             'productSize', 'productPrice', 'totalPrice', 'productImage', 'createdDate'])
+        && d.productId is string && d.productId.size() >= 1 && d.productId.size() <= 128
+        && d.productTitle is string && d.productTitle.size() <= 512
+        && d.productQuantity is int && d.productQuantity >= 1 && d.productQuantity <= 1000
+        && d.productColor is string && d.productColor.size() <= 128
+        && d.productSize is string && d.productSize.size() <= 128
+        && d.productPrice is number && d.productPrice >= 0
+        && d.totalPrice is number && d.totalPrice >= 0
+        && d.productImage is string && d.productImage.size() <= 2048
+        && d.createdDate is string && d.createdDate.size() <= 64;
+    }
+
+    // -------------------------------------------------------------------------
+    //  Users/{uid}/Favorites/{id} - a copy of the product document
+    // -------------------------------------------------------------------------
+
+    // Deliberately loose (productId plus a size cap) so that adding fields to
+    // the product model does not silently break the favorite button.
+    function validFavorite() {
+      let d = request.resource.data;
+      return d.productId is string && d.productId.size() >= 1 && d.productId.size() <= 128
+        && d.keys().size() <= 30;
+    }
+
+    // -------------------------------------------------------------------------
+    //  Users/{uid}/Orders/{id}
+    // -------------------------------------------------------------------------
+
+    // Checkout writes exactly {products, createdDate, itemCount, totalPrice,
+    // shippingAddress}. The customer can NOT set status, code, orderStatus or
+    // anything else. Totals are reported by the app and are not verified here
+    // (the onOrderCreated Cloud Function compares them with the catalog).
+    function validNewOrder() {
+      let d = request.resource.data;
+      return d.keys().hasAll(['products', 'createdDate', 'itemCount', 'totalPrice', 'shippingAddress'])
+        && d.keys().hasOnly(['products', 'createdDate', 'itemCount', 'totalPrice', 'shippingAddress'])
+        && d.products is list && d.products.size() >= 1 && d.products.size() <= 200
+        && d.itemCount is int && d.itemCount == d.products.size()
+        && d.totalPrice is number && d.totalPrice >= 0
+        && d.createdDate is string && d.createdDate.size() <= 64
+        && d.shippingAddress is string && d.shippingAddress.size() <= 5000;   // may be ''
+    }
+
+    // Order life cycle (same as OrderStageFlow in the app):
+    //   placed -> confirmed -> shipped -> delivered
+    //   placed or confirmed -> cancelled
+    // Orders created by the app have no `status` yet; they count as 'placed'.
+    // Nothing moves backwards, and delivered/cancelled orders are final.
+    function validTransition(from, to) {
+      return (from == 'placed' && to in ['confirmed', 'cancelled'])
+        || (from == 'confirmed' && to in ['shipped', 'cancelled'])
+        || (from == 'shipped' && to == 'delivered');
+    }
+
+    // One step of the customer-visible timeline. Every step, including steps
+    // not reached yet, needs a Timestamp: the order detail screen shows a date
+    // for each one.
+    function validStep(s) {
+      return s.keys().hasOnly(['title', 'done', 'createdDate'])     // all three are read below
+        && s.title is string && s.title.size() >= 1 && s.title.size() <= 64
+        && s.done is bool
+        && s.createdDate is timestamp;
+    }
+
+    function validTimeline(t) {
+      return t is list && t.size() >= 1 && t.size() <= 6
+        && validStep(t[0])
+        && (t.size() < 2 || validStep(t[1]))
+        && (t.size() < 3 || validStep(t[2]))
+        && (t.size() < 4 || validStep(t[3]))
+        && (t.size() < 5 || validStep(t[4]))
+        && (t.size() < 6 || validStep(t[5]));
+    }
+
+    // Short order code shown to customers: the first 8 characters of the order
+    // document id in upper case (the same value the app shows while the order
+    // has no code, and the value the Cloud Function stamps).
+    function expectedOrderCode(orderId) {
+      return (orderId.size() > 8 ? orderId[0:8] : orderId).upper();
+    }
+
+    function hasOrderCode(d) {
+      return d.get('code', null) is string && d.get('code', '').size() > 0;
+    }
+
+    // An order that already has a code keeps it forever. An order without one
+    // may get exactly its expected code.
+    function validOrderCode(orderId, before, after, changed) {
+      return hasOrderCode(before)
+        ? after.get('code', null) == before.code
+        : (!changed.hasAny(['code']) || after.get('code', null) == expectedOrderCode(orderId));
+    }
+
+    // A cancellation needs a reason; other updates cannot touch cancelReason.
+    function validCancelReason(after, changed) {
+      return after.status == 'cancelled'
+        ? (after.get('cancelReason', null) is string
+           && after.cancelReason.trim().size() >= 1
+           && after.cancelReason.size() <= 1000)
+        : !changed.hasAny(['cancelReason']);
+    }
+
+    // Admins can only move the status forward, and must rewrite the timeline
+    // with it so the customer sees the new stage. Items, prices, address and
+    // dates stay exactly as the customer placed them.
+    function validAdminOrderUpdate(orderId) {
+      let before = resource.data;
+      let after = request.resource.data;
+      let changed = after.diff(before).affectedKeys();
+      return changed.hasOnly(['status', 'orderStatus', 'code', 'updatedAt', 'updatedBy', 'cancelReason'])
+        && changed.hasAll(['status', 'orderStatus'])
+        && after.get('status', null) is string
+        && validTransition(before.get('status', 'placed'), after.status)
+        && validTimeline(after.get('orderStatus', null))
+        && validOrderCode(orderId, before, after, changed)
+        && validCancelReason(after, changed)
+        && stampedByAdmin(after);
+    }
+
+    // -------------------------------------------------------------------------
+    //  Products/{productId} and Categories/{categoryId}
+    // -------------------------------------------------------------------------
+    // The customer app reads every product with strict types and shows
+    // sizes[i], colors[i] and rgb[0..2] (and images[0] when there is one). One malformed product would
+    // break every product list for every customer, so admin writes are checked
+    // field by field. Partial updates (archive, stock) are checked on the
+    // resulting document.
+    // Firestore evaluates at most 1000 expressions per request, so these checks
+    // are kept to what protects the app (the emulator tests include a product
+    // with the maximum of 8 colors, 20 sizes, 8 images and an SKU, and batched
+    // writes of such products as the bulk upload sends them).
+
+    // One color: {title, rgb: [red, green, blue]}. The app requires a text
+    // title and exactly three whole numbers. The admin form keeps them within
+    // 0-255; an out-of-range value cannot crash the app (Flutter wraps it).
+    function validColor(c) {
+      return c.title is string
+        && c.rgb.size() == 3
+        && c.rgb[0] is int && c.rgb[1] is int && c.rgb[2] is int;
+    }
+
+    function validColors(l) {                 // 1 to 8 colors
+      return l is list && l.size() >= 1 && l.size() <= 8
+        && validColor(l[0])
+        && (l.size() < 2 || validColor(l[1]))
+        && (l.size() < 3 || validColor(l[2]))
+        && (l.size() < 4 || validColor(l[3]))
+        && (l.size() < 5 || validColor(l[4]))
+        && (l.size() < 6 || validColor(l[5]))
+        && (l.size() < 7 || validColor(l[6]))
+        && (l.size() < 8 || validColor(l[7]));
+    }
+
+    // 1 to `max` entries (image URLs, sizes): the first one (shown by default)
+    // must be text, none may be empty, and maxTotal caps their combined length.
+    // The app turns every entry into text, so other types cannot crash it.
+    function validStrings(l, max, maxTotal) {
+      return l is list && l.size() >= 1 && l.size() <= max
+        && l[0] is string
+        && !('' in l)
+        && l.join('').size() <= maxTotal;
+    }
+
+    // Product document = ProductModel.toMap() + updatedAt + updatedBy.
+    // - productId must equal the document id.
+    // - gender and salesNumber are whole numbers (20, not 20.0).
+    // - price > 0; discountedPrice is 0 (no discount) or lower than price.
+    // - createdDate is a Timestamp (the "New In" list compares it with a date).
+    // - images may be empty (photos are optional; the app shows a placeholder).
+    // - Optional: stock (null = not tracked, or a whole number >= 0),
+    //   archived (true/false), description (text).
+    // - sku: the store's product code and the bulk upload key, as the app
+    //   normalises it: at most 64 characters, upper-case letters, digits and
+    //   - _ . / (starting with a letter or digit). Required when a product is
+    //   created; an update may change it but never clear it. Products created
+    //   before SKUs existed have none: their partial updates (archive, stock)
+    //   keep working until an admin adds one. Uniqueness is checked by the
+    //   app (rules cannot query other documents).
+    function validProduct(productId) {
+      let d = request.resource.data;
+      let sku = d.get('sku', '');
+      return d.keys().hasOnly(['productId', 'title', 'categoryId', 'gender', 'price', 'discountedPrice',
+                               'salesNumber', 'createdDate', 'images', 'sizes', 'colors',
+                               'stock', 'archived', 'description', 'sku', 'updatedAt', 'updatedBy'])
+        // Every required field is read below, so a missing one is refused.
+        && d.productId == productId
+        && d.title is string && d.title.size() >= 1 && d.title.size() <= 200
+        && d.categoryId is string && d.categoryId.size() >= 1 && d.categoryId.size() <= 128
+        && d.gender is int && d.gender in [1, 2]                 // 1 = Men, 2 = Women
+        && d.price is number && d.price > 0 && d.price <= 10000000
+        && d.discountedPrice is number && d.discountedPrice >= 0 && d.discountedPrice < d.price
+        && d.salesNumber is int && d.salesNumber >= 0
+        && d.createdDate is timestamp
+        && d.images is list
+        && (d.images.size() == 0 || validStrings(d.images, 8, 16384))   // 0 to 8 image URLs
+        && validStrings(d.sizes, 20, 1280)                       // 1 to 20 sizes, e.g. 'S', 'M', 'XL'
+        && validColors(d.colors)
+        && (d.get('stock', null) == null || (d.stock is int && d.stock >= 0))
+        && d.get('archived', false) is bool
+        && d.get('description', '') is string && d.get('description', '').size() <= 5000
+        && sku is string && sku.size() <= 64
+        && (sku != ''
+            ? sku.matches('^[A-Z0-9][A-Z0-9._/-]*$')
+            : resource != null && resource.data.get('sku', '') == '')
+        && stampedByAdmin(d);
+    }
+
+    // Category document = {categoryId, title, image} + updatedAt + updatedBy.
+    // categoryId must equal the document id; image is a URL, or '' when the
+    // category has no photo yet (the app shows a placeholder).
+    function validCategory(categoryId) {
+      let d = request.resource.data;
+      return d.keys().hasAll(['categoryId', 'title', 'image'])
+        && d.keys().hasOnly(['categoryId', 'title', 'image', 'updatedAt', 'updatedBy'])
+        && d.categoryId == categoryId
+        && d.title is string && d.title.size() >= 1 && d.title.size() <= 200
+        && d.image is string && d.image.size() <= 2048
+        && stampedByAdmin(d);
+    }
+
+    // Banner document = {bannerId, title, subtitle, buttonText, image,
+    // categoryId, active, order} + createdAt + updatedAt + updatedBy. The
+    // image is an https URL; title, subtitle and button text may be empty.
+    function validBanner(bannerId) {
+      let d = request.resource.data;
+      return d.keys().hasAll(['bannerId', 'title', 'subtitle', 'buttonText', 'image', 'categoryId', 'active', 'order'])
+        && d.keys().hasOnly(['bannerId', 'title', 'subtitle', 'buttonText', 'image', 'categoryId', 'active',
+                             'order', 'createdAt', 'updatedAt', 'updatedBy'])
+        && d.bannerId == bannerId
+        && d.title is string && d.title.size() <= 60
+        && d.subtitle is string && d.subtitle.size() <= 90
+        && d.buttonText is string && d.buttonText.size() <= 24
+        && d.image is string && d.image.size() <= 2048 && d.image.matches('https://.+')
+        && d.categoryId is string && d.categoryId.size() <= 128
+        && d.active is bool
+        && d.order is int && d.order >= 0 && d.order <= 999
+        && (!('createdAt' in d) || d.createdAt is timestamp)
+        && stampedByAdmin(d);
+    }
+
+    // =========================================================================
+    //  Access rules
+    // =========================================================================
+
+    // Age ranges for the signup screen (read before the account exists).
+    // Edited in the Firebase console only.
+    match /Ages/{ageId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // Catalog: anyone can browse; only admins can change it. Archived products
+    // stay readable (the app hides them from lists) - do not store anything
+    // secret in a product or category.
+    match /Categories/{categoryId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && validCategory(categoryId);
+      allow delete: if isAdmin();
+    }
+
+    // Home screen banners: anyone can read them (the app shows the active
+    // ones); only admins can change them.
+    match /Banners/{bannerId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && validBanner(bannerId);
+      allow delete: if isAdmin();
+    }
+
+    match /Products/{productId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && validProduct(productId);
+      allow delete: if isAdmin();
+    }
+
+    match /Users/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if isAdmin();                                  // includes count()
+      allow create: if isOwner(userId) && validSignup(userId);
+      allow update: if (isOwner(userId) && validOwnerProfileUpdate())
+                    || (isAdmin() && validAdminUserUpdate(userId));
+      allow delete: if false;   // only the deleteUserAccount Cloud Function
+
+      match /Cart/{cartItemId} {
+        allow read: if isOwner(userId) || isAdmin();
+        allow create: if isOwner(userId) && canUseCart(userId) && validCartItem();
+        // Checkout deletes the cart lines after creating the order, so deleting
+        // must be allowed for everyone who may order.
+        allow delete: if isOwner(userId) && canUseCart(userId);
+        allow update: if false;
+      }
+
+      match /Favorites/{favoriteId} {
+        allow read: if isOwner(userId) || isAdmin();
+        allow create: if isOwner(userId) && canUseCart(userId) && validFavorite();
+        allow delete: if isOwner(userId) && canUseCart(userId);
+        allow update: if false;
+      }
+
+      match /Orders/{orderId} {
+        allow read: if isOwner(userId) || isAdmin();
+        allow create: if isOwner(userId) && canPlaceOrder(userId) && validNewOrder();
+        allow update: if isAdmin() && validAdminOrderUpdate(orderId);
+        allow delete: if false;   // orders are business records
+      }
+    }
+
+    // All orders of all customers (collectionGroup('Orders')): admins only.
+    // Customers' collection-group queries are refused.
+    match /{path=**}/Orders/{orderId} {
+      allow read: if isAdmin();
+    }
+
+    // Written only by Cloud Functions: price checks of new orders and the log
+    // of admin actions. Admins can read them; no app can write them.
+    match /OrderAudits/{orderId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    match /AdminAuditLog/{entryId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // Anything not matched above is denied.
+  }
+}

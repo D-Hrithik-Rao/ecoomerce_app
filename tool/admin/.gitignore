@@ -1,0 +1,12 @@
+node_modules/
+# Temporary folders some tests create (and remove) inside test/
+test/tmp-*/
+firebase-debug.log*
+firestore-debug.log*
+
+# Never commit credentials (the root .gitignore covers these too). Keep keys
+# outside D:\ and outside this project, e.g. in C:\Users\<you>\.secrets\.
+*-firebase-adminsdk-*.json
+service-account*.json
+serviceAccount*.json
+application_default_credentials.json

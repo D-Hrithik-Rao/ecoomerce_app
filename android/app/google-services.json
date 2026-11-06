@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "873902467527",
+    "project_id": "hrecom-cf66a",
+    "storage_bucket": "hrecom-cf66a.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:873902467527:android:c5b312aa40bf498f1a51e2",
+        "android_client_info": {
+          "package_name": "com.hr.com"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDLPPM9GN10OhbtWEgXvG530kfd_SLeXPQ"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

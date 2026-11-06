@@ -1,0 +1,57 @@
+/// Preset palette offered when adding a color in the product editor. Values
+/// are product data. The bulk import also accepts these names without a hex
+/// code.
+const productColorPresets = <(String, List<int>)>[
+  ('Black', [0, 0, 0]),
+  ('White', [255, 255, 255]),
+  ('Red', [220, 38, 38]),
+  ('Blue', [37, 99, 235]),
+  ('Navy', [30, 58, 138]),
+  ('Green', [22, 163, 74]),
+  ('Yellow', [234, 179, 8]),
+  ('Pink', [236, 72, 153]),
+  ('Purple', [147, 51, 234]),
+  ('Grey', [107, 114, 128]),
+  ('Brown', [120, 72, 40]),
+  ('Beige', [222, 203, 164]),
+];
+
+/// More color names the bulk import accepts without a hex code (not offered
+/// in the editor). "Gray" is read as "Grey" (see ProductImportColors).
+const productImportExtraColors = <(String, List<int>)>[
+  ('Orange', [249, 115, 22]),
+  ('Maroon', [128, 0, 0]),
+  ('Wine', [114, 47, 55]),
+  ('Burgundy', [128, 0, 32]),
+  ('Rust', [183, 65, 14]),
+  ('Coral', [255, 127, 80]),
+  ('Peach', [255, 218, 185]),
+  ('Mustard', [225, 173, 1]),
+  ('Gold', [212, 175, 55]),
+  ('Cream', [255, 253, 208]),
+  ('Off White', [250, 249, 246]),
+  ('Ivory', [255, 255, 240]),
+  ('Khaki', [195, 176, 145]),
+  ('Tan', [210, 180, 140]),
+  ('Camel', [193, 154, 107]),
+  ('Olive', [128, 128, 0]),
+  ('Mint', [152, 255, 152]),
+  ('Lime', [50, 205, 50]),
+  ('Sea Green', [46, 139, 87]),
+  ('Bottle Green', [0, 106, 78]),
+  ('Dark Green', [0, 100, 0]),
+  ('Teal', [0, 128, 128]),
+  ('Turquoise', [64, 224, 208]),
+  ('Sky Blue', [135, 206, 235]),
+  ('Light Blue', [173, 216, 230]),
+  ('Royal Blue', [65, 105, 225]),
+  ('Denim', [21, 96, 189]),
+  ('Indigo', [75, 0, 130]),
+  ('Lavender', [181, 126, 220]),
+  ('Violet', [143, 0, 255]),
+  ('Magenta', [255, 0, 255]),
+  ('Light Pink', [255, 182, 193]),
+  ('Silver', [192, 192, 192]),
+  ('Light Grey', [211, 211, 211]),
+  ('Charcoal', [54, 69, 79]),
+];

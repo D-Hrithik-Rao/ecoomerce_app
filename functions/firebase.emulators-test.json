@@ -1,0 +1,52 @@
+{
+  "functions": [
+    {
+      "source": ".",
+      "codebase": "default",
+      "ignore": [
+        "node_modules",
+        ".git",
+        "test",
+        "scripts",
+        "firebase-debug.log",
+        "firebase-debug.*.log",
+        "*.local"
+      ]
+    }
+  ],
+  "emulators": {
+    "auth": {
+      "host": "127.0.0.1",
+      "port": 9399
+    },
+    "firestore": {
+      "host": "127.0.0.1",
+      "port": 8380,
+      "websocketPort": 9360
+    },
+    "functions": {
+      "host": "127.0.0.1",
+      "port": 5301
+    },
+    "eventarc": {
+      "host": "127.0.0.1",
+      "port": 9420
+    },
+    "tasks": {
+      "host": "127.0.0.1",
+      "port": 9430
+    },
+    "hub": {
+      "host": "127.0.0.1",
+      "port": 4430
+    },
+    "logging": {
+      "host": "127.0.0.1",
+      "port": 4530
+    },
+    "ui": {
+      "enabled": false
+    },
+    "singleProjectMode": true
+  }
+}

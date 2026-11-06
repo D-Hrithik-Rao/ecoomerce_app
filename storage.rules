@@ -1,0 +1,78 @@
+rules_version = '2';
+
+// =============================================================================
+//  Babli Fashions - Cloud Storage security rules
+// =============================================================================
+//
+//  - Product and category images are public to view (the shop shows them to
+//    everyone), but only admins can list folders, upload, replace or delete.
+//  - Uploads must be JPEG, PNG, WebP or GIF images under 5 MB. SVG is refused
+//    (it can contain scripts) and so is HEIC (phones cannot always display it).
+//    The uploader must set the content type explicitly, for example
+//    SettableMetadata(contentType: 'image/jpeg').
+//  - Everything else in the bucket is denied.
+//
+//  Admin = the custom claim `admin: true` in the ID token, set only by server
+//  code (Admin SDK). Storage cannot see the Firestore `role` mirror unless the
+//  optional variant below is enabled, so a revoked admin keeps image access
+//  until their ID token expires (at most one hour). Product, category, user
+//  and order data are protected by firestore.rules, which revoke immediately.
+//
+//  OPTIONAL hardening: replace isAdmin() with the commented version below. It
+//  also requires Users/{uid}.role == 'admin' in Firestore (immediate
+//  revocation). On the first deploy the Firebase CLI asks to grant Storage
+//  read access to Firestore; accept it, or admin uploads will be refused.
+//
+//  DEPLOY (manual, after the emulator tests pass):
+//    firebase deploy --only storage --project hrecom-cf66a
+// =============================================================================
+
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isAdmin() {
+      return request.auth != null
+        && request.auth.token.get('admin', false) == true;
+    }
+
+    // Optional hardened version (see the header):
+    // function isAdmin() {
+    //   return request.auth != null
+    //     && request.auth.token.get('admin', false) == true
+    //     && firestore.exists(/databases/(default)/documents/Users/$(request.auth.uid))
+    //     && firestore.get(/databases/(default)/documents/Users/$(request.auth.uid)).data.get('role', '') == 'admin';
+    // }
+
+    // request.resource is the file being uploaded (it does not exist on delete).
+    function isValidImageUpload() {
+      return request.resource.size > 0
+        && request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|png|webp|gif)');
+    }
+
+    // Product images: Products/Images/{productId}/{fileName}
+    match /Products/Images/{allPaths=**} {
+      allow get: if true;                                    // public product images
+      allow list: if isAdmin();                              // no public folder listing
+      allow create, update: if isAdmin() && isValidImageUpload();
+      allow delete: if isAdmin();
+    }
+
+    // Category images: Categories/Images/{fileName}
+    match /Banners/Images/{allPaths=**} {
+      allow get: if true;
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isValidImageUpload();
+      allow delete: if isAdmin();
+    }
+
+    match /Categories/Images/{allPaths=**} {
+      allow get: if true;
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isValidImageUpload();
+      allow delete: if isAdmin();
+    }
+
+    // Anything not matched above is denied.
+  }
+}

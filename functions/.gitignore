@@ -1,0 +1,11 @@
+# Build output (lib/ is rebuilt by the predeploy hook: npm run build)
+lib/
+test/.build/
+node_modules/
+
+# Local-only files
+*.local
+.runtimeconfig.json
+firebase-debug.log*
+firestore-debug.log*
+ui-debug.log*

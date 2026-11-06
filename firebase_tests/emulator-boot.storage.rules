@@ -1,0 +1,12 @@
+rules_version = '2';
+
+// Placeholder used only to boot the Storage emulator for the rules tests
+// (firebase.rules-test.json). Before any test runs, the suite loads the real
+// ../storage.rules into the emulator. This file is never deployed.
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

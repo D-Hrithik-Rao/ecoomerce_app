@@ -1,0 +1,4 @@
+﻿SKU;Title;Category;Gender;Price;Sizes;Colors;Image URLs;Description
+BF-C-001;"Cotton; Linen Shirt";Shirts;Men;1.499;M, L;White;https://example.com/a.jpg;"Line one
+Line ""two"""
+BF-C-002;Kurta;Shirts;Women;999;S;Maroon;https://example.com/b.jpg;

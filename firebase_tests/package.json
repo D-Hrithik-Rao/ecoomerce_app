@@ -1,0 +1,24 @@
+{
+  "name": "babli-fashion-rules-tests",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Emulator tests for firestore.rules and storage.rules (Babli Fashions). Runs only against the local Firebase emulators with a demo- project id; never touches hrecom-cf66a.",
+  "type": "module",
+  "engines": {
+    "node": ">=24.12.0"
+  },
+  "scripts": {
+    "test": "node scripts/run-emulator-tests.mjs firestore,storage",
+    "test:firestore": "node scripts/run-emulator-tests.mjs firestore",
+    "test:storage": "node scripts/run-emulator-tests.mjs storage",
+    "test:attached": "mocha test/firestore.rules.test.mjs test/storage.rules.test.mjs",
+    "test:attached:firestore": "mocha test/firestore.rules.test.mjs",
+    "test:attached:storage": "mocha test/storage.rules.test.mjs"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "6.0.0",
+    "firebase": "13.0.0",
+    "firebase-tools": "13.35.1",
+    "mocha": "11.8.0"
+  }
+}

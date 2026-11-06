@@ -1,0 +1,22 @@
+{
+  "name": "babli-fashion-admin-tools",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Bootstrap tool for the first Babli Fashions admin: sets the admin custom claim and the Users/{uid}.role mirror with the Firebase Admin SDK. Tests run only against the local Auth + Firestore emulators with a demo- project id.",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "set-admin": "node set-admin.js",
+    "test": "npm run test:unit && npm run test:emulators",
+    "test:unit": "node --test --test-reporter=spec \"test/unit/*.test.mjs\"",
+    "test:emulators": "node scripts/run-emulator-tests.mjs"
+  },
+  "dependencies": {
+    "firebase-admin": "14.5.0"
+  },
+  "devDependencies": {
+    "firebase-tools": "13.35.1"
+  }
+}

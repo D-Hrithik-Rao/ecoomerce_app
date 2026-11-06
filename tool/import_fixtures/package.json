@@ -1,0 +1,16 @@
+{
+  "name": "babli-fashion-import-fixtures",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Writes the bulk upload test fixtures (test/fixtures/import) with ExcelJS, SheetJS and hand-built XML, and checks that other spreadsheet libraries open the app's template. Local files only; nothing touches Firebase.",
+  "type": "module",
+  "scripts": {
+    "fixtures": "node gen_fixtures.mjs",
+    "check-template": "node check_template.mjs"
+  },
+  "dependencies": {
+    "exceljs": "4.4.0",
+    "jszip": "3.10.1",
+    "xlsx": "0.18.5"
+  }
+}

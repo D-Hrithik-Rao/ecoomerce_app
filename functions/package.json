@@ -1,0 +1,26 @@
+{
+  "name": "babli-fashion-functions",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Admin Cloud Functions for Babli Fashions: setAdminRole, setUserAccountStatus and deleteUserAccount callables plus the onOrderCreated Firestore trigger.",
+  "main": "lib/index.js",
+  "engines": {
+    "node": "22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "build:test": "tsc -p tsconfig.test.json",
+    "test": "npm run build:test && node --test --test-reporter=spec \"test/.build/test/unit/**/*.test.js\"",
+    "test:integration": "npm run build && npm run build:test && node scripts/run-integration-tests.mjs",
+    "serve": "npm run build && node scripts/run-integration-tests.mjs --serve"
+  },
+  "dependencies": {
+    "firebase-admin": "^14.5.0",
+    "firebase-functions": "^7.4.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "firebase-tools": "14.27.0",
+    "typescript": "5.9.3"
+  }
+}
