@@ -31,7 +31,7 @@ abstract class SplashResolved extends SplashState {
       case SessionRole.adminLocked:
         return AdminLocked();
       case SessionRole.storeUnavailable:
-        return StoreUnavailable();
+        return StoreUnavailable(hadSession: resolution.hadSession);
     }
   }
 }
@@ -72,20 +72,26 @@ class SessionExpired extends UnAuthenticated {
   bool get hadSession => true;
 }
 
-/// A platform Super Admin opened the store app. Not produced yet.
+/// A platform Super Admin opened the store app.
 class SuperAdminInStoreApp extends SplashResolved {
   @override
   SessionRole get role => SessionRole.superAdminInStoreApp;
 }
 
-/// An admin of a locked business. Not produced yet.
+/// An admin of a locked business.
 class AdminLocked extends SplashResolved {
   @override
   SessionRole get role => SessionRole.adminLocked;
 }
 
-/// The store is locked for everyone. Not produced yet.
+/// The store is locked for everyone.
 class StoreUnavailable extends SplashResolved {
+  /// False for a visitor who is not signed in (checked before sign-in).
+  @override
+  final bool hadSession;
+
+  StoreUnavailable({this.hadSession = true});
+
   @override
   SessionRole get role => SessionRole.storeUnavailable;
 }

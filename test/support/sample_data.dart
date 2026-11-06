@@ -4,6 +4,7 @@ import 'package:babli_fashion/domain/admin/entities/admin_user.dart';
 import 'package:babli_fashion/domain/admin/entities/dashboard_stats.dart';
 import 'package:babli_fashion/domain/auth/entity/account_status.dart';
 import 'package:babli_fashion/domain/auth/entity/user.dart';
+import 'package:babli_fashion/domain/business/entities/amc.dart';
 import 'package:babli_fashion/domain/category/entity/category.dart';
 import 'package:babli_fashion/domain/order/entities/order.dart';
 import 'package:babli_fashion/domain/order/entities/order_stage.dart';
@@ -254,4 +255,20 @@ class SampleData {
   }
 
   static const ageOptions = ['18-24', '25-34', '35-44', '45+'];
+
+  /// AMC of the sample store: a paid current period ending 30 Sep 2027 and
+  /// the payment that settled it.
+  static final amcOverview = AmcOverview(
+    currentPeriodId: 'p2026',
+    endDate: '2027-09-30',
+    paymentStatus: 'paid',
+    periods: const [
+      AmcPeriodEntity(periodId: 'p2026', startDate: '2026-10-01', endDate: '2027-09-30',
+        amount: 12000, paidAmount: 12000, paymentStatus: 'paid'),
+    ],
+    payments: [
+      AmcPaymentEntity(paymentId: 'pay1', periodId: 'p2026', amount: 12000, mode: 'upi',
+        reference: 'UPI-4411', receivedAt: DateTime(2026, 10, 3), receiptNo: 'AMC/26-27/0001'),
+    ],
+  );
 }

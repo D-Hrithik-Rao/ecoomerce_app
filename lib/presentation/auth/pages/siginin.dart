@@ -3,6 +3,8 @@ import 'package:babli_fashion/common/widgets/appbar/app_bar.dart';
 import 'package:babli_fashion/common/widgets/button/basic_app_button.dart';
 import 'package:babli_fashion/core/configs/theme/theme_extensions.dart';
 import 'package:babli_fashion/data/auth/models/user_signin_req.dart';
+import 'package:babli_fashion/common/widgets/branding/branding_widgets.dart';
+import 'package:babli_fashion/presentation/auth/pages/activate_admin_key.dart';
 import 'package:babli_fashion/presentation/auth/pages/enter_password.dart';
 import 'package:babli_fashion/presentation/auth/pages/signup.dart';
 import 'package:babli_fashion/presentation/auth/widgets/auth_header.dart';
@@ -32,10 +34,22 @@ class SigninPage extends StatelessWidget {
             const SizedBox(height: 20,),
             _continueButton(context),
             const SizedBox(height: 24,),
-            Center(child: _createAccount(context))
+            Center(child: _createAccount(context)),
+            const SizedBox(height: 12,),
+            Center(child: _activateWithKey(context)),
+            const SizedBox(height: 32,),
+            const CopyrightFooter(),
           ],
         ),
       ),
+    );
+  }
+
+  Widget _activateWithKey(BuildContext context) {
+    return TextButton.icon(
+      onPressed: () => AppNavigator.push(context, const ActivateAdminKeyPage()),
+      icon: const Icon(Icons.key_rounded, size: 18),
+      label: const Text('Admin? Activate with key'),
     );
   }
 

@@ -1,4 +1,5 @@
 import 'package:babli_fashion/common/widgets/appbar/app_bar.dart';
+import 'package:babli_fashion/presentation/settings/widgets/about_tile.dart';
 import 'package:babli_fashion/presentation/settings/widgets/admin_dashboard_tile.dart';
 import 'package:babli_fashion/presentation/settings/widgets/appearance_tile.dart';
 import 'package:babli_fashion/presentation/settings/widgets/my_orders_tile.dart';
@@ -31,6 +32,8 @@ class SettingsPage extends StatelessWidget {
           SizedBox(height: 12,),
           AppearanceTile(),
           AdminDashboardTile(),
+          SizedBox(height: 12,),
+          AboutTile(),
           SizedBox(height: 24,),
           SignOutTile()
         ],

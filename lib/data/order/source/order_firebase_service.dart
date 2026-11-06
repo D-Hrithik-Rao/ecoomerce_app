@@ -107,7 +107,7 @@ class OrderFirebaseServiceImpl extends OrderFirebaseService {
   Future<Either> orderRegistration(OrderRegistrationReq order) async {
      try {
       var uid = _uid;
-      var fees = await loadFees(order.totalPrice);
+      var fees = order.fees ?? await loadFees(order.totalPrice);
       // The id is created first: the code is derived from it.
       var ref = _db.collection(_paths.orders).doc();
       var batch = _db.batch();

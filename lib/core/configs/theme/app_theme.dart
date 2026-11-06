@@ -347,12 +347,18 @@ class AppTheme {
     );
   }
 
+  /// True for a palette with a dark background.
+  static bool isDarkPalette(AppPalette p) =>
+    ThemeData.estimateBrightnessForColor(p.background) == Brightness.dark;
+
   static TextButtonThemeData _textButton(AppPalette p) {
     return TextButtonThemeData(
       style: TextButton.styleFrom(
         // Dark: brand purple text on #1D182A/#342F3F is below AA, so text
         // buttons use the emphasis color there.
-        foregroundColor: identical(p, AppPalette.dark) ? p.textEmphasis : p.primary,
+        // Decided by the palette's brightness, so a dark palette built at
+        // runtime (e.g. with a business color) gets the same treatment.
+        foregroundColor: isDarkPalette(p) ? p.textEmphasis : p.primary,
         textStyle: const TextStyle(fontFamily: 'CircularStd', fontWeight: FontWeight.w700),
       ),
     );

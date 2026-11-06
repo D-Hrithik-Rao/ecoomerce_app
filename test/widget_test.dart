@@ -1,7 +1,11 @@
 import 'package:babli_fashion/core/configs/theme/theme_preferences.dart';
 import 'package:babli_fashion/domain/auth/entity/account_status.dart';
 import 'package:babli_fashion/domain/auth/entity/session_check.dart';
+import 'package:babli_fashion/domain/business/entities/branding.dart';
+import 'package:babli_fashion/domain/business/repository/business_repositories.dart';
 import 'package:babli_fashion/main.dart';
+import 'package:babli_fashion/presentation/session/session_blocked_page.dart';
+import 'package:babli_fashion/service_locator.dart';
 import 'package:babli_fashion/presentation/admin/pages/admin_shell.dart';
 import 'package:babli_fashion/presentation/auth/pages/siginin.dart';
 import 'package:babli_fashion/presentation/home/pages/home.dart';
@@ -31,6 +35,33 @@ void main() {
     var app = tester.widget<MaterialApp>(find.byType(MaterialApp));
     expect(app.themeMode, ThemeMode.light);
     expect(find.byType(SigninPage), findsOneWidget);
+  });
+
+  testWidgets('a store locked for everyone is unavailable before sign-in', (tester) async {
+    await setUpFakeDependencies(loggedIn: false);
+    (sl<BrandingRepository>() as FakeBrandingRepository).storeClosed = true;
+    await _startApp(tester);
+
+    expect(find.byType(SessionBlockedPage), findsOneWidget);
+    expect(find.text('Store temporarily unavailable'), findsOneWidget);
+    expect(find.byType(SigninPage), findsNothing);
+  });
+
+  testWidgets('the splash and sign in show the branding and copyright', (tester) async {
+    await setUpFakeDependencies(loggedIn: false);
+    (sl<BrandingRepository>() as FakeBrandingRepository).branding = const BrandingEntity(
+      platformName: 'ShopKit', copyrightText: '2026 ShopKit Pvt Ltd');
+    SharedPreferences.setMockInitialValues({ThemePreferences.storageKey: 'light'});
+    var preferences = ThemePreferences(await SharedPreferences.getInstance());
+    await tester.pumpWidget(MyApp(themePreferences: preferences));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('© 2026 ShopKit Pvt Ltd · Powered by ShopKit'), findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 3));
+    await settle(tester);
+    expect(find.byType(SigninPage), findsOneWidget);
+    expect(find.text('© 2026 ShopKit Pvt Ltd · Powered by ShopKit'), findsOneWidget);
+    expect(find.text('Admin? Activate with key'), findsOneWidget);
   });
 
   testWidgets('a signed-in customer goes to the store home', (tester) async {

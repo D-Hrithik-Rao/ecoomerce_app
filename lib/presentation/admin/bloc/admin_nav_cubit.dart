@@ -7,7 +7,8 @@ enum AdminTab {
   orders,
   products,
   users,
-  categories
+  categories,
+  settings
 }
 
 /// Quick filters other screens (e.g. the overview) can open the product list with.

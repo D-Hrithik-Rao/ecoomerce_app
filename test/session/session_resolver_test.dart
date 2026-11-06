@@ -129,7 +129,7 @@ void main() {
         mode: ThemeMode.light, name: 'session/admin_locked');
 
       expect(find.byType(BlockedStateView), findsOneWidget);
-      expect(find.text('Admin access is paused'), findsOneWidget);
+      expect(find.text(SessionBlockedPage.adminLockedTitle), findsOneWidget);
 
       // The Super Admin unlocked the business.
       auth.session = null;
@@ -144,7 +144,7 @@ void main() {
       await pumpScreen(tester, const SessionBlockedPage(role: SessionRole.storeUnavailable),
         mode: ThemeMode.dark, name: 'session/store_unavailable');
 
-      expect(find.text('Store unavailable'), findsOneWidget);
+      expect(find.text(SessionBlockedPage.storeUnavailableTitle), findsOneWidget);
       await tester.tap(find.text('Sign out'));
       await settle(tester);
       expect(auth.loggedIn, isFalse);

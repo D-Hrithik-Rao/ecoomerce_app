@@ -1,3 +1,4 @@
+import 'package:babli_fashion/common/bloc/branding/branding_cubit.dart';
 import 'package:babli_fashion/common/bloc/theme/theme_cubit.dart';
 import 'package:babli_fashion/core/configs/theme/app_theme.dart';
 import 'package:babli_fashion/core/configs/theme/theme_preferences.dart';
@@ -37,6 +38,8 @@ class MyApp extends StatelessWidget {
       providers: [
         BlocProvider(create: (context) => SplashCubit()..appStarted()),
         BlocProvider(create: (context) => ThemeCubit(themePreferences)),
+        // Business name, logo and copyright; the bundled ones until loaded.
+        BlocProvider(create: (context) => BrandingCubit()..load()),
       ],
       child: BlocBuilder<ThemeCubit, ThemeMode>(
         builder: (context, themeMode) {

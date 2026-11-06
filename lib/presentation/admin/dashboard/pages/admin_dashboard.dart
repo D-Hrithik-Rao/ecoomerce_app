@@ -1,3 +1,5 @@
+import 'package:babli_fashion/common/bloc/branding/branding_cubit.dart';
+import 'package:babli_fashion/common/widgets/branding/branding_widgets.dart';
 import 'package:babli_fashion/core/configs/theme/theme_extensions.dart';
 import 'package:babli_fashion/core/constants/admin_config.dart';
 import 'package:babli_fashion/domain/admin/entities/admin_order.dart';
@@ -205,6 +207,8 @@ class _OverviewContent extends StatelessWidget {
           physics: const AlwaysScrollableScrollPhysics(),
           padding: EdgeInsets.fromLTRB(horizontal, 8, horizontal, 32),
           children: [
+            const _BusinessHeader(),
+            const SizedBox(height: 12),
             _UpdatedCaption(generatedAt: stats.generatedAt),
             const SizedBox(height: 16),
             const _GroupTitle(title: 'Store at a glance'),
@@ -249,6 +253,8 @@ class _OverviewContent extends StatelessWidget {
               const SizedBox(height: 16),
               recentProducts,
             ],
+            const SizedBox(height: 16),
+            const CopyrightFooter(),
           ],
         );
       },
@@ -403,7 +409,7 @@ class _OverviewContent extends StatelessWidget {
         content: const SingleChildScrollView(
           child: Text(
             'These amounts add up the order total recorded when each order was placed: items '
-            'only, without the flat shipping fee. They come from the order records the customer '
+            'only, without shipping or the COD charge. They come from the order records the customer '
             'app writes at checkout and are not verified against payments. The app does not '
             'collect online payments, so they are not revenue.\n\n'
             'Open order value covers placed, confirmed and shipped orders; delivered order value '
@@ -414,6 +420,44 @@ class _OverviewContent extends StatelessWidget {
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
             child: const Text('Got it'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The business name and logo (`Public/profile`), or the bundled ones.
+class _BusinessHeader extends StatelessWidget {
+  const _BusinessHeader();
+
+  @override
+  Widget build(BuildContext context) {
+    var palette = context.palette;
+    return BrandingBuilder(
+      builder: (context, branding) => Row(
+        children: [
+          Container(
+            height: 44,
+            width: 44,
+            padding: const EdgeInsets.all(6),
+            decoration: BoxDecoration(
+              // The bundled logo is white artwork made for the brand color.
+              color: branding.businessLogoUrl.isEmpty ? palette.brandBackground : palette.card,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: palette.border),
+            ),
+            child: const BrandLogo(height: 32, width: 32),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              branding.businessName,
+              key: const ValueKey('admin-business-name'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: palette.textPrimary, fontSize: 18, fontWeight: FontWeight.w700),
+            ),
           ),
         ],
       ),

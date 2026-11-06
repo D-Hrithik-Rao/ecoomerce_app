@@ -3,6 +3,7 @@ import 'package:babli_fashion/domain/auth/entity/session_role.dart';
 import 'package:babli_fashion/domain/auth/usecases/is_logged_in.dart';
 import 'package:babli_fashion/domain/auth/usecases/resolve_session_role.dart';
 import 'package:babli_fashion/domain/auth/usecases/sign_out.dart';
+import 'package:babli_fashion/domain/business/repository/business_repositories.dart';
 import 'package:babli_fashion/presentation/admin/pages/admin_shell.dart';
 import 'package:babli_fashion/presentation/auth/pages/siginin.dart';
 import 'package:babli_fashion/presentation/home/pages/home.dart';
@@ -48,24 +49,52 @@ class SessionResolver {
 
   final Future<bool> Function() ? _isLoggedIn;
   final Future<SessionRole> Function() ? _resolveRole;
+  final Future<bool> Function() ? _isStoreClosed;
 
   const SessionResolver({
     Future<bool> Function() ? isLoggedIn,
     Future<SessionRole> Function() ? resolveRole,
+    Future<bool> Function() ? isStoreClosed,
   }) : _isLoggedIn = isLoggedIn,
-       _resolveRole = resolveRole;
+       _resolveRole = resolveRole,
+       _isStoreClosed = isStoreClosed;
 
   // ------------------------------------------------------------- Resolving
 
   /// Resolves the stored session (at startup and for "Refresh access").
-  /// Nobody signed in: [SessionRole.signedOut] without a session. Otherwise
+  /// Nobody signed in: [SessionRole.storeUnavailable] while the store is
+  /// locked for everyone (`Public/profile`, readable before sign-in),
+  /// otherwise [SessionRole.signedOut]; both without a session. Signed in:
   /// the verified role; the role check forces an ID token refresh and signs
   /// out deactivated and expired sessions.
   Future<SessionResolution> resolve() async {
     var loggedIn = await (_isLoggedIn ?? sl<IsLoggedInUseCase>().call)();
-    if (!loggedIn) return const SessionResolution(SessionRole.signedOut, hadSession: false);
+    if (!loggedIn) {
+      if (await _storeClosed()) return const SessionResolution(SessionRole.storeUnavailable, hadSession: false);
+      return const SessionResolution(SessionRole.signedOut, hadSession: false);
+    }
     var role = await (_resolveRole ?? () => sl<ResolveSessionRoleUseCase>().call())();
     return SessionResolution(role);
+  }
+
+  Future<bool> _storeClosed() async {
+    try {
+      if (_isStoreClosed != null) return await _isStoreClosed();
+      if (!sl.isRegistered<BrandingRepository>()) return false;
+      return await sl<BrandingRepository>().isStoreClosedForEveryone();
+    } catch (_) {
+      // Unknown: let the visitor sign in; the rules still refuse orders.
+      return false;
+    }
+  }
+
+  /// The screen for [resolution]: like [destinationFor], and a signed-out
+  /// visitor of a closed store gets the unavailable page without "Sign out".
+  Widget destinationForResolution(SessionResolution resolution) {
+    if (resolution.role == SessionRole.storeUnavailable && !resolution.hadSession) {
+      return const SessionBlockedPage(role: SessionRole.storeUnavailable, signedIn: false);
+    }
+    return destinationFor(resolution.role);
   }
 
   /// The screen for [role].
@@ -103,7 +132,7 @@ class SessionResolver {
   /// After the splash: replaces the splash screen.
   void afterSplash(BuildContext context, SessionResolution resolution) {
     _showNotice(context, resolution);
-    AppNavigator.pushReplacement(context, destinationFor(resolution.role));
+    AppNavigator.pushReplacement(context, destinationForResolution(resolution));
   }
 
   /// After a successful sign-in with the verified [role].
@@ -111,9 +140,14 @@ class SessionResolver {
     AppNavigator.pushAndRemove(context, destinationFor(role));
   }
 
-  /// After sign-up: new accounts are always customers.
-  void afterSignUp(BuildContext context) {
-    AppNavigator.pushAndRemove(context, destinationFor(SessionRole.customer));
+  /// After sign-up (the new account is signed in): resolves the session like
+  /// the splash does, so a store locked for everyone shows its page instead
+  /// of the shop.
+  Future<void> afterSignUp(BuildContext context) async {
+    var resolution = await resolve();
+    if (!context.mounted) return;
+    _showNotice(context, resolution);
+    AppNavigator.pushAndRemove(context, destinationForResolution(resolution));
   }
 
   /// After signing out (or to sign in with another account).
@@ -141,7 +175,7 @@ class SessionResolver {
     var resolution = await resolve();
     if (!context.mounted) return;
     _showNotice(context, resolution);
-    AppNavigator.pushAndRemove(context, destinationFor(resolution.role));
+    AppNavigator.pushAndRemove(context, destinationForResolution(resolution));
   }
 
   /// Signs out, then goes to sign in.

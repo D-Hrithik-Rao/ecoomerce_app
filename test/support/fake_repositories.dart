@@ -18,6 +18,12 @@ import 'package:babli_fashion/domain/auth/entity/session_check.dart';
 import 'package:babli_fashion/domain/auth/repository/auth.dart';
 import 'package:babli_fashion/domain/banner/entity/banner.dart';
 import 'package:babli_fashion/domain/banner/repository/banner.dart';
+import 'package:babli_fashion/domain/business/entities/amc.dart';
+import 'package:babli_fashion/domain/business/entities/branding.dart';
+import 'package:babli_fashion/domain/business/entities/integration.dart';
+import 'package:babli_fashion/domain/business/entities/store_settings.dart';
+import 'package:babli_fashion/domain/business/repository/business_repositories.dart';
+import 'package:babli_fashion/domain/order/entities/checkout_quote.dart';
 import 'package:babli_fashion/domain/category/entity/category.dart';
 import 'package:babli_fashion/domain/category/repository/category.dart';
 import 'package:babli_fashion/domain/order/entities/order_stage.dart';
@@ -259,6 +265,70 @@ class FakeAdminOrderRepository extends AdminOrderRepository {
     Right(order.copyWith(stage: next, hasStoredStatus: true, cancelReason: cancelReason));
 }
 
+class FakeBrandingRepository extends BrandingRepository {
+  BrandingEntity branding;
+  bool storeClosed;
+  String ? lockReason;
+
+  FakeBrandingRepository({this.branding = BrandingEntity.defaults, this.storeClosed = false, this.lockReason});
+
+  @override
+  Future<BrandingEntity> getBranding() async => branding;
+  @override
+  Future<bool> isStoreClosedForEveryone() async => storeClosed;
+  @override
+  Future<String ?> getLockReason() async => lockReason;
+}
+
+class FakeCheckoutRepository extends CheckoutRepository {
+  /// Settings/store and Integrations/cod as checkout reads them. Default:
+  /// ₹99 shipping, COD on without a charge or limit (Babli today).
+  Map<String, dynamic> ? storeSettings = {'shippingFee': 99, 'freeShippingAbove': null};
+  Map<String, dynamic> ? cod = {
+    'allowed': true, 'enabled': true, 'status': 'on',
+    'settings': {'extraCharge': 0, 'maxOrderValue': null},
+  };
+
+  @override
+  Future<CheckoutQuote> getQuote(double subtotal) async =>
+    CheckoutQuote.fromDocuments(subtotal, storeSettings: storeSettings, cod: cod);
+}
+
+class FakeAdminSettingsRepository extends AdminSettingsRepository {
+  StoreSettingsEntity store = const StoreSettingsEntity(
+    shippingFee: 99, freeShippingAbove: 1500, contactEmail: 'hello@babli.test', contactPhone: '+91 98765 43210');
+  List<IntegrationEntity> integrations = const [
+    IntegrationEntity(providerId: 'cod', name: 'Cash on Delivery', allowed: true, enabled: true,
+      settings: {'extraCharge': 20, 'maxOrderValue': 5000}),
+    IntegrationEntity(providerId: 'razorpay', name: 'Razorpay', category: 'payment', available: false,
+      description: 'Cards, UPI and netbanking.'),
+  ];
+  AmcOverview amc = SampleData.amcOverview;
+  final List<StoreSettingsEntity> savedStore = [];
+  final List<IntegrationEntity> savedIntegrations = [];
+  String ? saveError;
+
+  @override
+  Future<Either<String, StoreSettingsEntity>> getStoreSettings() async => Right(store);
+  @override
+  Future<Either<String, StoreSettingsEntity>> saveStoreSettings(StoreSettingsEntity settings) async {
+    if (saveError != null) return Left(saveError!);
+    savedStore.add(settings);
+    store = settings;
+    return Right(settings);
+  }
+  @override
+  Future<Either<String, List<IntegrationEntity>>> getIntegrations() async => Right(integrations);
+  @override
+  Future<Either<String, IntegrationEntity>> saveIntegration(IntegrationEntity integration) async {
+    if (saveError != null) return Left(saveError!);
+    savedIntegrations.add(integration);
+    return Right(integration);
+  }
+  @override
+  Future<Either<String, AmcOverview>> getAmc() async => Right(amc);
+}
+
 /// Registers the app's real use cases and cubit dependencies with fake
 /// repositories underneath, so screens run their normal code paths without
 /// Firebase.
@@ -277,6 +347,9 @@ Future<FakeAuthRepository> setUpFakeDependencies({bool admin = false, bool logge
   sl.registerSingleton<AdminOrderRepository>(FakeAdminOrderRepository());
   sl.registerSingleton<BannerRepository>(FakeBannerRepository());
   sl.registerSingleton<AdminBannerRepository>(FakeAdminBannerRepository());
+  sl.registerSingleton<BrandingRepository>(FakeBrandingRepository());
+  sl.registerSingleton<CheckoutRepository>(FakeCheckoutRepository());
+  sl.registerSingleton<AdminSettingsRepository>(FakeAdminSettingsRepository());
   // The real codec, reading on the test isolate: a result from a background
   // isolate never arrives inside testWidgets' fake clock.
   sl.registerSingleton<ProductSpreadsheetCodec>(ExcelProductSpreadsheetCodec(runInBackground: false));

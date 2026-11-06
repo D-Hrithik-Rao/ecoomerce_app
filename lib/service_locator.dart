@@ -1,6 +1,7 @@
 import 'package:babli_fashion/admin_service_locator.dart';
 import 'package:babli_fashion/core/di/locator.dart';
 import 'package:babli_fashion/di/auth_registrar.dart';
+import 'package:babli_fashion/di/business_registrar.dart';
 import 'package:babli_fashion/di/cart_order_registrar.dart';
 import 'package:babli_fashion/di/catalog_registrar.dart';
 import 'package:babli_fashion/di/core_registrar.dart';
@@ -16,6 +17,7 @@ Future<void> initializeDependencies() async {
   registerAuthDependencies();
   registerCatalogDependencies();
   registerCartOrderDependencies();
+  registerBusinessDependencies();
 
   // Admin dashboard
   registerAdminDependencies();
