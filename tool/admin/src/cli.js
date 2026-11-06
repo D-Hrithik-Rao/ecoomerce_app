@@ -20,6 +20,47 @@ import {
 } from './environment.js';
 import { CliError, ExitCode, classifyError, redact } from './errors.js';
 import { runCreate, runGrant, runList, runRevoke } from './operations.js';
+import { PLATFORM_USAGE_TEXT, isPlatformCommand, parsePlatformArgs } from './platform-args.js';
+import {
+  runSeed,
+  runSuperAdminGrant,
+  runSuperAdminList,
+  runSuperAdminRevoke,
+  runTenantCreate,
+  runTenantList,
+} from './platform-ops.js';
+
+const PLATFORM_RUNNERS = {
+  'super-admin grant': runSuperAdminGrant,
+  'super-admin revoke': runSuperAdminRevoke,
+  'super-admin list': runSuperAdminList,
+  'tenant create': runTenantCreate,
+  'tenant list': runTenantList,
+  seed: runSeed,
+};
+
+/** The platform subcommands: super-admin, tenant, seed. */
+async function mainPlatform({ argv, env, stdout, stderr, projectRoot }) {
+  let args;
+  try {
+    args = parsePlatformArgs(argv);
+  } catch (error) {
+    reportError(createIo(stdout, stderr), error instanceof CliError ? error : new CliError(ExitCode.USAGE, 'Could not read the arguments.'), { debug: false });
+    return error instanceof CliError ? error.exitCode : ExitCode.USAGE;
+  }
+  if (args.help) {
+    createIo(stdout, stderr).data(PLATFORM_USAGE_TEXT);
+    return ExitCode.OK;
+  }
+  const io = createIo(stdout, stderr, { json: args.json });
+  return executeCommand({
+    args, env, io, projectRoot,
+    run: async (session) => {
+      printBanner(session, args, `Platform admin tool: ${args.title}`);
+      await PLATFORM_RUNNERS[args.mode](session, args);
+    },
+  });
+}
 
 const TITLES = {
   grant: 'make an account an admin',
@@ -79,7 +120,7 @@ function warnAboutKeyLocation(io, keyPath, projectRoot) {
  * pinned to --project. Nothing is read from or written to Firebase before the
  * project checks pass.
  */
-async function openSession({ args, env, io, projectRoot }) {
+export async function openSession({ args, env, io, projectRoot }) {
   const target = detectTarget(env);
   const keyPath = env.GOOGLE_APPLICATION_CREDENTIALS?.trim();
   if (keyPath) warnAboutKeyLocation(io, keyPath, projectRoot);
@@ -146,9 +187,9 @@ async function openSession({ args, env, io, projectRoot }) {
   }
 }
 
-function printBanner(session, args) {
+export function printBanner(session, args, heading = `Babli Fashions admin tool: ${TITLES[args.mode]}`) {
   const { io, target, credentials } = session;
-  io.info(`Babli Fashions admin tool: ${TITLES[args.mode]}`);
+  io.info(heading);
   if (target.emulator) {
     io.info(`  Project   ${session.project} on the local emulators (Auth ${target.authHost}, Firestore ${target.firestoreHost})`);
     io.info('            The live project is not touched.');
@@ -164,7 +205,7 @@ function printBanner(session, args) {
   io.info('');
 }
 
-function reportError(io, error, { debug, original }) {
+export function reportError(io, error, { debug, original }) {
   io.error(`Error: ${error.message}`);
   if (error.hint) io.error(error.hint);
   if (debug) {
@@ -188,6 +229,7 @@ function safeTarget(env) {
  *   stdout: NodeJS.WritableStream, stderr: NodeJS.WritableStream, projectRoot: string}} options
  */
 export async function main({ argv, env, stdin, stdout, stderr, projectRoot }) {
+  if (isPlatformCommand(argv)) return mainPlatform({ argv, env, stdout, stderr, projectRoot });
   let args;
   try {
     args = parseCliArgs(argv);
@@ -196,31 +238,42 @@ export async function main({ argv, env, stdin, stdout, stderr, projectRoot }) {
     return error instanceof CliError ? error.exitCode : ExitCode.USAGE;
   }
   if (args.help) {
-    createIo(stdout, stderr).data(USAGE_TEXT);
+    createIo(stdout, stderr).data(`${USAGE_TEXT}\n\n${PLATFORM_USAGE_TEXT}`);
     return ExitCode.OK;
   }
 
   const io = createIo(stdout, stderr, { json: args.json });
+  return executeCommand({
+    args, env, io, projectRoot,
+    run: async (session) => {
+      printBanner(session, args);
+      switch (args.mode) {
+        case 'grant':
+          return runGrant(session, args);
+        case 'create':
+          return runCreate(session, args, { env, stdin, stderr });
+        case 'revoke':
+          return runRevoke(session, args);
+        case 'list':
+          return runList(session, args);
+        default:
+          throw new CliError(ExitCode.USAGE, `Unknown command ${args.mode}.`);
+      }
+    },
+  });
+}
+
+/**
+ * Opens a session (all project and credential checks), runs [run] with it,
+ * maps any error to a message and an exit code, and always closes the app.
+ * Shared by the legacy commands, the platform commands and tool/migrate_tenant.
+ * @returns {Promise<number>} the exit code
+ */
+export async function executeCommand({ args, env, io, projectRoot, run }) {
   let session = null;
   try {
     session = await openSession({ args, env, io, projectRoot });
-    printBanner(session, args);
-    switch (args.mode) {
-      case 'grant':
-        await runGrant(session, args);
-        break;
-      case 'create':
-        await runCreate(session, args, { env, stdin, stderr });
-        break;
-      case 'revoke':
-        await runRevoke(session, args);
-        break;
-      case 'list':
-        await runList(session, args);
-        break;
-      default:
-        throw new CliError(ExitCode.USAGE, `Unknown command ${args.mode}.`);
-    }
+    await run(session);
     return ExitCode.OK;
   } catch (error) {
     const target = session?.target ?? safeTarget(env);

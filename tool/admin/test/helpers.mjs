@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 export const toolDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const projectRoot = path.resolve(toolDir, '..', '..');
 export const setAdminScript = path.join(toolDir, 'set-admin.js');
+export const adminScript = path.join(toolDir, 'admin.js');
 
 /** The base64 body of the fake private key below; tests assert it is never printed. */
 export const FAKE_KEY_BODY = 'Tk9UIEEgUkVBTCBLRVkgLSBURVNUIEZJWFRVUkUgT05MWQ==';
@@ -97,11 +98,11 @@ export function offlineEnv(overrides = {}) {
 /**
  * Runs `node set-admin.js ...args` and resolves to {code, stdout, stderr}.
  * @param {string[]} args
- * @param {{env?: Record<string, string>, stdin?: 'ignore'|'pipe', input?: string, timeoutMs?: number}} [options]
+ * @param {{env?: Record<string, string>, stdin?: 'ignore'|'pipe', input?: string, timeoutMs?: number, script?: string}} [options]
  */
-export function runCli(args, { env = process.env, stdin = 'ignore', input, timeoutMs = 90_000 } = {}) {
+export function runCli(args, { env = process.env, stdin = 'ignore', input, timeoutMs = 90_000, script = setAdminScript } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [setAdminScript, ...args], {
+    const child = spawn(process.execPath, [script, ...args], {
       cwd: toolDir,
       env,
       stdio: [input === undefined ? stdin : 'pipe', 'pipe', 'pipe'],
@@ -114,7 +115,7 @@ export function runCli(args, { env = process.env, stdin = 'ignore', input, timeo
     if (input !== undefined) child.stdin.end(input);
     const timer = setTimeout(() => {
       child.kill();
-      reject(new Error(`set-admin.js ${args.join(' ')} did not finish within ${timeoutMs} ms.\n${stdout}\n${stderr}`));
+      reject(new Error(`${path.basename(script)} ${args.join(' ')} did not finish within ${timeoutMs} ms.\n${stdout}\n${stderr}`));
     }, timeoutMs);
     child.on('error', (error) => {
       clearTimeout(timer);

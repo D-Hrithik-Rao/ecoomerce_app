@@ -49,9 +49,11 @@ if (!existsSync(firebaseBin)) {
   process.exit(2);
 }
 
-const testDir = path.join(pkgDir, 'test', 'emulator');
+// Optional argument: another folder of emulator tests (tool/migrate_tenant
+// passes its own), resolved against the current directory.
+const testDir = process.argv[2] ? path.resolve(process.cwd(), process.argv[2]) : path.join(pkgDir, 'test', 'emulator');
 const testFiles = readdirSync(testDir).filter((name) => name.endsWith('.test.mjs')).sort()
-  .map((name) => path.join('test', 'emulator', name));
+  .map((name) => path.relative(pkgDir, path.join(testDir, name)));
 if (testFiles.length === 0) {
   console.error(`No emulator tests found in ${testDir}.`);
   process.exit(2);

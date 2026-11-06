@@ -1,0 +1,16 @@
+{
+  "name": "babli-migrate-tenant",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Migrates the single-store Babli data into Businesses/babli (multi-business v1, Spark mode). No dependencies of its own: it reuses tool/admin's firebase-admin and firebase-tools. Tests run only against local emulators with a demo- project id.",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "migrate": "node migrate.js",
+    "test": "npm run test:unit && npm run test:emulators",
+    "test:unit": "node --test --test-reporter=spec \"test/unit/*.test.mjs\"",
+    "test:emulators": "node ../admin/scripts/run-emulator-tests.mjs test/emulator"
+  }
+}

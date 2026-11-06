@@ -171,6 +171,81 @@ It refuses to remove the **last working admin** (claim, role mirror and an enabl
 | `sign-in disabled` | Has both, but the sign-in account is disabled. | Enable it in the console, or `--revoke`. |
 | `no sign-in account` | A role mirror is left on a deleted account. | `--uid <uid> --revoke` |
 
+## Platform commands (multi-business, free Spark plan)
+
+`admin.js` adds the commands the **Super Admin** runs for the multi-business platform (`MULTI_BUSINESS_SPEC.md` §0). They use the same project guard, credentials (step 2 and step 4 above), emulator detection, `--dry-run` and exit codes as `set-admin.js`. Roles come from documents only; no custom claims are set.
+
+```powershell
+cd D:\Ecommerce-App-With-Flutter-main\Ecommerce-App-With-Flutter-main\tool\admin
+node admin.js --help
+```
+
+### Super Admin: `super-admin grant | revoke | list`
+
+The Super Admin is a **project-level** account (not inside any tenant). `PlatformAdmins/{uid}.active == true` makes it one.
+
+1. Create the account: Firebase console > **Authentication** > **Users** > **Add user**, at project level. Use a dedicated email, not a Babli shopper account.
+2. Preview, then grant:
+
+   ```powershell
+   node admin.js super-admin grant boss@example.com --project hrecom-cf66a --dry-run
+   node admin.js super-admin grant boss@example.com --project hrecom-cf66a
+   ```
+
+   This writes `PlatformAdmins/{uid}` = `{active: true, email, createdAt, createdBy: 'tool'}` and a `PlatformAuditLog` entry. The account must already exist (exit 5 otherwise) and must not be disabled (exit 6).
+
+| What | Command |
+|---|---|
+| Remove a Super Admin | `node admin.js super-admin revoke them@example.com --project hrecom-cf66a` |
+| List Super Admins | `node admin.js super-admin list --project hrecom-cf66a` (add `--json`) |
+
+- `revoke` sets `active: false` and keeps the document as a record.
+- It **refuses to remove the last active Super Admin** (exit 6). There is no `--force`: grant another account first.
+- Running `grant` again for an active Super Admin changes nothing.
+
+### Tenants: `tenant create | list`
+
+Each business except Babli gets its own Identity Platform tenant, so its shoppers have separate accounts.
+
+**Before the first tenant:**
+- Enable **Identity Platform** with **multi-tenancy**: Google Cloud console > Identity Platform > Settings > Security > *Allow tenants*.
+- The free Spark plan allows only **2 tenants**. Babli uses the project pool (`tenantId ''`), so at most 3 businesses can have separate accounts until the project moves to Blaze.
+
+```powershell
+node admin.js tenant create acme --project hrecom-cf66a --dry-run
+node admin.js tenant create acme --project hrecom-cf66a
+node admin.js tenant list --project hrecom-cf66a
+```
+
+`tenant create <businessId>`:
+- creates the tenant with email/password sign-in. Its display name is derived from the business id (4-20 letters, digits and hyphens, starting with a letter; e.g. `acme`, `ab1-shop`);
+- writes `Tenants/{tenantId}` = `{businessId}`;
+- sets `Businesses/{bid}.tenantId` when the business exists. A business that uses the project pool (`tenantId ''`, i.e. Babli) is only moved with `--force`, because its shoppers' logins must move too (see `tool/migrate_tenant --tenant-id`);
+- does nothing when the business already has a tenant;
+- warns when the project already has 2 tenants.
+
+If Google refuses, the tool explains why: Identity Platform or multi-tenancy not enabled, the tenant quota is reached, or billing is required (exit 6). You can also create the tenant in the Google Cloud console and paste its id into the Super Admin app.
+
+`tenant list` shows every tenant with its business (from `Tenants`), the `''` slot (`Tenants/_default`), and how many of the 2 free tenants are used.
+
+### Seed demo data: `seed`
+
+Replaces the old `tool/seed_firestore.js`, which wrote to the live project through the open REST API. It is meant for the emulators and demo projects.
+
+```powershell
+node admin.js seed --business babli --project demo-babli-admin
+node admin.js seed --business acme --tenant-id acme-t1 --project demo-babli-admin
+```
+
+- It writes `Businesses/{bid}` (with `tenantId`), `Public/profile`, `Settings/store` (shipping fee 99), `Integrations/cod` (allowed and enabled), and `Tenants/{tenantId}` or `Tenants/_default`.
+- It also writes 4 categories, 6 products and 1 banner, in today's document shapes.
+- It creates `IntegrationCatalog` and `PlatformSettings/branding` and `/defaults` (placeholder "Your Platform") only if they are absent.
+- Running it again changes nothing. Differing demo documents are kept unless you add `--force`; `--force` never changes a business's status or lock.
+- It refuses:
+  - a project that is not on the emulators, unless you add `--allow-live`;
+  - a business other than `babli` without `--tenant-id` (only Babli may use the project pool);
+  - a tenant (or the `''` slot) that already belongs to another business.
+
 ## What the tool changes and checks
 
 **Grant** (the default command):
@@ -282,11 +357,19 @@ npm run test:emulators
 
 **Test-only password variable:** `SET_ADMIN_TEST_PASSWORD` is honoured only when both emulator hosts are local (loopback) addresses and the project id starts with `demo-`. In every other case it is ignored, with a warning, and the hidden prompt is used. A real pseudo-terminal would need a native module on Windows, so the prompt is tested with scripted keystrokes on a fake terminal, in-process against the emulators.
 
+**Platform commands:** `test/unit/platform.test.mjs` covers ids, the tenant display name, default documents, argument parsing, value equality, the sync planner, tenant error mapping and `tenant create` with fakes (the quota and Identity Platform errors cannot be produced by the emulator). `test/emulator/platform.emulator.test.mjs` covers `super-admin grant`/`revoke`/`list` including the last-admin guard, `tenant create`/`list` (the Auth emulator supports tenants), and `seed` (dry run, idempotent re-run, refusals).
+
+`scripts/run-emulator-tests.mjs` takes an optional folder of tests; `tool/migrate_tenant` uses it to run its own emulator tests with this installation.
+
 ## Files
 
 | File | Purpose |
 |---|---|
 | `set-admin.js` | Entry point (Node version and installation check). |
+| `admin.js` | Entry point for the platform commands (`super-admin`, `tenant`, `seed`); also accepts the legacy commands. |
+| `src/platform-args.js`, `src/platform-ops.js`, `src/platform-model.js` | Platform commands: parsing, operations, and the default documents. |
+| `src/doc-sync.js`, `src/firestore-values.js` | Plan-then-apply writer (idempotent re-runs) and Firestore value comparison and JSON backup. These are shared with `tool/migrate_tenant`. |
+| `src/sdk.js` | Re-exports firebase-admin for `tool/migrate_tenant`, which has no packages of its own. |
 | `src/cli.js` | Arguments, target, credentials and project checks, Firebase app set-up. |
 | `src/operations.js` | Grant, `--create`, `--revoke`, `--list`. |
 | `src/admin-model.js` | Claims, role mirror and profile helpers. These match `firestore.rules` and `functions/src/lib`. |
