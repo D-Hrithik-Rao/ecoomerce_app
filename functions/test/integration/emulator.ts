@@ -53,32 +53,65 @@ export async function resetEmulators(): Promise<void> {
   assert.ok(accounts.ok, `clearing Auth failed: ${accounts.status}`);
 }
 
+/** The business of the project-level pool (tenantId ''), as the Babli migration sets it up. */
+export const BABLI = 'babli';
+
+/** Businesses/{bid}/Users/{uid} */
+export const userPath = (uid: string, businessId: string = BABLI) => `Businesses/${businessId}/Users/${uid}`;
+
+/**
+ * Writes Businesses/{bid} (active, with [tenantId]) and the Tenants mapping
+ * (Tenants/{tenantId or _default} -> bid), as tool/admin and the migration do.
+ */
+export async function createBusiness(businessId: string, tenantId = '', fields: Record<string, unknown> = {}): Promise<void> {
+  const { db } = admin();
+  await db.doc(`Businesses/${businessId}`).set({
+    businessId, name: businessId, tenantId, status: 'active', lockMode: '', lockReason: '', ...fields,
+  });
+  await db.doc(`Tenants/${tenantId === '' ? '_default' : tenantId}`).set({ businessId });
+}
+
+/** Creates an Identity Platform tenant on the Auth emulator; resolves its id. */
+export async function createTenant(displayName: string): Promise<string> {
+  const tenant = await admin().auth.tenantManager().createTenant({
+    displayName, emailSignInConfig: { enabled: true, passwordRequired: true },
+  });
+  return tenant.tenantId;
+}
+
 export interface TestAccount {
   uid: string;
   email: string;
   password: string;
+  /** '' for the project-level pool. */
+  tenantId: string;
 }
 
 let accountCounter = 0;
 
 /**
- * Creates a sign-in account with optional custom claims and a signup-shaped
- * Users/{uid} profile (`profile: null` = no profile; other keys are merged in).
+ * Creates a sign-in account (in [tenantId]; default the project pool) with
+ * optional custom claims and a signup-shaped Businesses/{businessId}/Users/{uid}
+ * profile (`profile: null` = no profile; other keys are merged in).
  */
 export async function createAccount(options: {
   name: string;
   displayName?: string;
   claims?: Record<string, unknown>;
   profile?: Record<string, unknown> | null;
+  businessId?: string;
+  tenantId?: string;
 }): Promise<TestAccount> {
-  const { auth, db } = admin();
+  const { auth: projectAuth, db } = admin();
+  const tenantId = options.tenantId ?? '';
+  const auth = tenantId ? projectAuth.tenantManager().authForTenant(tenantId) : projectAuth;
   accountCounter += 1;
   const email = `${options.name.toLowerCase()}${accountCounter}@example.test`;
   const password = 'Passw0rd!';
   const user = await auth.createUser({ email, password, displayName: options.displayName });
   if (options.claims) await auth.setCustomUserClaims(user.uid, options.claims);
   if (options.profile !== null) {
-    await db.collection('Users').doc(user.uid).set({
+    await db.doc(userPath(user.uid, options.businessId ?? BABLI)).set({
       firstName: options.name,
       lastName: 'Tester',
       email,
@@ -89,22 +122,27 @@ export async function createAccount(options: {
       ...(options.profile ?? {}),
     });
   }
-  return { uid: user.uid, email, password };
+  return { uid: user.uid, email, password, tenantId };
 }
 
-/** An admin as firestore.rules define it: claim admin: true AND role 'admin'. */
-export function createAdmin(name: string): Promise<TestAccount> {
-  return createAccount({ name, claims: { admin: true }, profile: { role: 'admin' } });
+/** An admin as firestore.rules define it in Spark mode: role 'admin' on the business profile (no claim). */
+export function createAdmin(name: string, options: { businessId?: string; tenantId?: string } = {}): Promise<TestAccount> {
+  return createAccount({ name, profile: { role: 'admin' }, ...options });
 }
 
-/** Signs in with email/password on the Auth emulator and returns the ID token. */
+/** Signs in with email/password on the Auth emulator (in the account's tenant) and returns the ID token. */
 export async function signIn(account: TestAccount): Promise<string> {
   const response = await fetch(
     `http://${HOSTS.auth}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=demo-api-key`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: account.email, password: account.password, returnSecureToken: true }),
+      body: JSON.stringify({
+        email: account.email,
+        password: account.password,
+        returnSecureToken: true,
+        ...(account.tenantId ? { tenantId: account.tenantId } : {}),
+      }),
     },
   );
   const body = (await response.json()) as { idToken?: string };
@@ -233,6 +271,22 @@ export async function restUpdateWithServerTime(idToken: string, docPath: string,
         updateMask: { fieldPaths: Object.keys(fields) },
         updateTransforms: [{ fieldPath: serverTimeField, setToServerValue: 'REQUEST_TIME' }],
         currentDocument: { exists: true },
+      }],
+    }),
+  });
+  return { status: response.status, body: await response.text() };
+}
+
+/** Creates [docPath] with [fields] and [serverTimeField] set to the request time (FieldValue.serverTimestamp()). */
+export async function restCreateWithServerTime(idToken: string, docPath: string, fields: Record<string, unknown>, serverTimeField: string) {
+  const response = await fetch(`${documentsUrl()}:commit`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
+    body: JSON.stringify({
+      writes: [{
+        update: { name: documentName(docPath), fields: encodeFields(fields) },
+        updateTransforms: [{ fieldPath: serverTimeField, setToServerValue: 'REQUEST_TIME' }],
+        currentDocument: { exists: false },
       }],
     }),
   });

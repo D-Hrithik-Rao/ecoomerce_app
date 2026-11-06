@@ -10,7 +10,7 @@ import {
   buildDefaultProfile,
   buildTombstone,
   CUSTOMER_NAME_FALLBACK,
-  isAdminAccount,
+  isAdminProfile,
   isTombstone,
   MAX_NAME_LENGTH,
   splitDisplayName,
@@ -56,7 +56,7 @@ describe('buildDefaultProfile', () => {
   });
 });
 
-describe('buildTombstone / isTombstone / isAdminAccount', () => {
+describe('buildTombstone / isTombstone / isAdminProfile', () => {
   it('builds a tombstone with exactly {userId, accountStatus, deletedAt, deletedBy}', () => {
     const tombstone = buildTombstone('u1', 'admin1', 'TS');
     assert.deepEqual(tombstone, { userId: 'u1', accountStatus: 'deleted', deletedAt: 'TS', deletedBy: 'admin1' });
@@ -69,11 +69,12 @@ describe('buildTombstone / isTombstone / isAdminAccount', () => {
     assert.equal(isTombstone(undefined), false);
   });
 
-  it('treats the claim OR the role mirror as an admin account', () => {
-    assert.equal(isAdminAccount({ admin: true }, {}), true);
-    assert.equal(isAdminAccount({}, { role: 'admin' }), true);
-    assert.equal(isAdminAccount(null, undefined), false);
-    assert.equal(isAdminAccount({ admin: 'true' }, { role: 'Admin' }), false);
+  it("treats only role 'admin' on the business profile as an admin (claims are ignored)", () => {
+    assert.equal(isAdminProfile({ role: 'admin' }), true);
+    assert.equal(isAdminProfile({ role: '' }), false);
+    assert.equal(isAdminProfile({ role: 'Admin' }), false);
+    assert.equal(isAdminProfile({ admin: true }), false);
+    assert.equal(isAdminProfile(undefined), false);
   });
 });
 
@@ -92,10 +93,10 @@ describe('errors and config', () => {
   it('passes HttpsErrors through and turns other errors into internal WITH a message', async () => {
     const passthrough = new HttpsError('failed-precondition', 'nope');
     await assert.rejects(runCallable('x', async () => { throw passthrough; }), (error) => error === passthrough);
-    await assert.rejects(runCallable('setAdminRole', async () => { throw new Error('boom'); }), (error: unknown) => {
+    await assert.rejects(runCallable('deleteUserAccount', async () => { throw new Error('boom'); }), (error: unknown) => {
       assert.ok(error instanceof HttpsError);
       assert.equal(error.code, 'internal');
-      assert.match(error.message, /^setAdminRole failed on the server\./);
+      assert.match(error.message, /^deleteUserAccount failed on the server\./);
       return true;
     });
     assert.equal(await runCallable('x', async () => 42), 42);

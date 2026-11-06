@@ -86,17 +86,18 @@ describe('stageForTitle / parseStage / resolveStage (OrderStageFlow.resolve)', (
 });
 
 describe('buildOrderStamp (onOrderCreated, only absent fields)', () => {
-  const ctx = { orderId: 'abcdefghij1234567890', userId: 'cust1', now: 'NOW', serverTimestamp: 'SERVER_TS' };
+  const ctx = { orderId: 'abcdefghij1234567890', businessId: 'babli', now: 'NOW', serverTimestamp: 'SERVER_TS' };
 
   it('stamps every backend field on a fresh checkout order', () => {
     const order = { products: [{}], createdDate: '2026-10-20 10:00:00.000', itemCount: 1, totalPrice: 10, shippingAddress: '' };
     const updates = buildOrderStamp(order, ctx);
-    assert.deepEqual(Object.keys(updates).sort(), ['code', 'createdAt', 'orderStatus', 'status', 'userId']);
+    assert.deepEqual(Object.keys(updates).sort(), ['businessId', 'code', 'createdAt', 'orderStatus', 'status']);
     assert.equal(updates.code, 'ABCDEFGH');
     assert.equal(updates.status, 'placed');
-    assert.equal(updates.userId, 'cust1');
+    assert.equal(updates.businessId, 'babli');
     assert.equal(updates.createdAt, 'SERVER_TS');
     assert.deepEqual(updates.orderStatus, initialTimeline('NOW'));
+    assert.equal('userId' in updates, false, 'the owner is never invented');
   });
 
   it('never overwrites what an admin already wrote', () => {
@@ -104,10 +105,22 @@ describe('buildOrderStamp (onOrderCreated, only absent fields)', () => {
       status: 'confirmed',
       orderStatus: [{ title: 'Order Placed', done: true, createdDate: 'T1' }, { title: 'Order Confirmed', done: true, createdDate: 'T2' }],
       code: 'KEEPME12',
-      userId: 'cust1',
+      businessId: 'babli',
       createdAt: 'T0',
     };
     assert.deepEqual(buildOrderStamp(order, ctx), {});
+  });
+
+  it('is a no-op for a v1 order that checkout already stamped (14 keys), and stamping twice changes nothing', () => {
+    const clientOrder = {
+      products: [{}], createdDate: '2026-11-06 10:00:00.000', itemCount: 1, totalPrice: 10, shippingAddress: '',
+      userId: 'cust1', businessId: 'babli', paymentMethod: 'cod', shippingFee: 99, codCharge: 0,
+      code: 'ABCDEFGH', status: 'placed', orderStatus: initialTimeline('DEVICE_TS'), createdAt: 'REQUEST_TIME',
+    };
+    assert.deepEqual(buildOrderStamp(clientOrder, ctx), {});
+    const legacy = { products: [{}], totalPrice: 10 };
+    const stamped = { ...legacy, ...buildOrderStamp(legacy, ctx) };
+    assert.deepEqual(buildOrderStamp(stamped, ctx), {});
   });
 
   it('derives a missing status from the timeline and leaves the timeline alone', () => {
@@ -124,11 +137,11 @@ describe('buildOrderStamp (onOrderCreated, only absent fields)', () => {
   });
 
   it('treats null and empty values as absent, like the app and the rules', () => {
-    const updates = buildOrderStamp({ code: '', status: null, orderStatus: [], userId: null, createdAt: null }, ctx);
+    const updates = buildOrderStamp({ code: '', status: null, orderStatus: [], businessId: null, createdAt: null }, ctx);
     assert.equal(updates.code, 'ABCDEFGH');
     assert.equal(updates.status, 'placed');
     assert.deepEqual(updates.orderStatus, initialTimeline('NOW'));
-    assert.equal(updates.userId, 'cust1');
+    assert.equal(updates.businessId, 'babli');
     assert.equal(updates.createdAt, 'SERVER_TS');
     assert.equal(buildOrderStamp({ code: 12345678 }, ctx).code, 'ABCDEFGH');
   });

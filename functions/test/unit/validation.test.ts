@@ -9,7 +9,6 @@ import {
   isValidProductId,
   isValidUid,
   parseDeleteUserAccountInput,
-  parseSetAdminRoleInput,
   parseSetUserAccountStatusInput,
 } from '../../src/lib/validation';
 
@@ -71,28 +70,6 @@ describe('finiteNumber', () => {
   });
 });
 
-describe('parseSetAdminRoleInput', () => {
-  it('returns {uid, admin}', () => {
-    assert.deepEqual(parseSetAdminRoleInput({ uid: 'abc123', admin: true }), { uid: 'abc123', admin: true });
-    assert.deepEqual(parseSetAdminRoleInput({ uid: 'abc123', admin: false, extra: 1 }), { uid: 'abc123', admin: false });
-  });
-
-  it('rejects a missing or non-boolean admin flag', () => {
-    assertInvalidArgument(() => parseSetAdminRoleInput({ uid: 'abc123' }));
-    assertInvalidArgument(() => parseSetAdminRoleInput({ uid: 'abc123', admin: 'true' }));
-    assertInvalidArgument(() => parseSetAdminRoleInput({ uid: 'abc123', admin: 1 }));
-  });
-
-  it('rejects bad uids and non-object payloads', () => {
-    assertInvalidArgument(() => parseSetAdminRoleInput({ uid: 'a/b', admin: true }));
-    assertInvalidArgument(() => parseSetAdminRoleInput({ admin: true }));
-    assertInvalidArgument(() => parseSetAdminRoleInput(null));
-    assertInvalidArgument(() => parseSetAdminRoleInput(undefined));
-    assertInvalidArgument(() => parseSetAdminRoleInput(['abc123', true]));
-    assertInvalidArgument(() => parseSetAdminRoleInput('abc123'));
-  });
-});
-
 describe('parseSetUserAccountStatusInput', () => {
   it('returns {uid, status} for the assignable statuses', () => {
     for (const status of ['active', 'restricted', 'disabled'] as const) {
@@ -117,5 +94,12 @@ describe('parseDeleteUserAccountInput', () => {
     assertInvalidArgument(() => parseDeleteUserAccountInput({ uid: 'Users/u1' }));
     assertInvalidArgument(() => parseDeleteUserAccountInput({}));
     assertInvalidArgument(() => parseDeleteUserAccountInput(42));
+  });
+
+  it('rejects non-object payloads', () => {
+    assertInvalidArgument(() => parseDeleteUserAccountInput(null));
+    assertInvalidArgument(() => parseDeleteUserAccountInput(undefined));
+    assertInvalidArgument(() => parseDeleteUserAccountInput(['u1']));
+    assertInvalidArgument(() => parseDeleteUserAccountInput('u1'));
   });
 });

@@ -99,15 +99,53 @@ export function migratedOrder(data, uid, { businessId = BUSINESS_ID, shippingFee
   return out;
 }
 
+const LEGACY_ORDER_PATH = /^Users\/([^/]+)\/Orders\/([^/]+)$/;
+
+/**
+ * An OrderAudits document as stored under Businesses/{bid}/OrderAudits: its
+ * `orderPath` (legacy `Users/{uid}/Orders/{oid}`) points at the order's new
+ * place `Businesses/{bid}/Orders/{targetId}`, following the clash renames.
+ * Any other orderPath (already migrated, missing, unexpected) is kept.
+ * @param {Map<string, string>} targetIds `${uid}/${orderId}` -> target order id (assignOrderIds)
+ */
+export function migratedAudit(data, targetIds, { businessId = BUSINESS_ID } = {}) {
+  const match = typeof data?.orderPath === 'string' ? LEGACY_ORDER_PATH.exec(data.orderPath) : null;
+  if (!match) return data;
+  const [, uid, orderId] = match;
+  const targetId = targetIds.get(`${uid}/${orderId}`) ?? orderId;
+  return { ...data, orderPath: `Businesses/${businessId}/Orders/${targetId}` };
+}
+
+/** [data] with `role` set to [role], or without `role` when it is undefined. */
+function withRole(data, role) {
+  const { role: _ignored, ...rest } = data;
+  return role === undefined ? rest : { ...rest, role };
+}
+
 /**
  * Every target document of the data copy, plus the Admins registry.
+ *
+ * Roles are never taken back from the new app: when the target
+ * Businesses/{bid}/Users/{uid} already exists ([existingUsers]), the planned
+ * copy carries the target's own `role` (or none), so neither the comparison
+ * nor a --force overwrite changes it. An admin removed by the Super Admin
+ * (role '') keeps role ''. Admins whose Businesses/{bid}/Admins/{uid} is
+ * `status: 'removed'` ([removedAdmins]) get no registry entry and, for a new
+ * profile, no admin role.
+ *
  * @param {Source} source
  * @param {{businessId?: string, existingOwners?: Map<string, string|null>,
- *   extraAdmins?: Map<string, {email: string|null, displayName?: string|null}>}} options
+ *   extraAdmins?: Map<string, {email: string|null, displayName?: string|null}>,
+ *   existingUsers?: Map<string, {role: unknown}>, removedAdmins?: Set<string>}} options
  *   extraAdmins: uid -> account for each --admin-email
- * @returns {{items: object[], renamed: object[], admins: object[], expected: Record<string, number>}}
+ *   existingUsers: uid -> {role} of each existing target Users document (role undefined when absent)
+ *   removedAdmins: uids whose target Admins/{uid} has status 'removed'
+ * @returns {{items: object[], renamed: object[], admins: object[], rolesKept: object[], expected: Record<string, number>}}
  */
-export function planCopy(source, { businessId = BUSINESS_ID, existingOwners = new Map(), extraAdmins = new Map() } = {}) {
+export function planCopy(source, {
+  businessId = BUSINESS_ID, existingOwners = new Map(), extraAdmins = new Map(),
+  existingUsers = new Map(), removedAdmins = new Set(),
+} = {}) {
   const base = `Businesses/${businessId}`;
   const items = [];
   const expected = {};
@@ -116,11 +154,17 @@ export function planCopy(source, { businessId = BUSINESS_ID, existingOwners = ne
     expected[label] = (expected[label] ?? 0) + 1;
   };
 
+  const { targetIds, renamed } = assignOrderIds(source.orders, existingOwners);
+
   for (const [from, to] of Object.entries(FLAT_COLLECTIONS)) {
-    for (const doc of source.flat[from] ?? []) add(`${base}/${to}`, `${base}/${to}/${doc.id}`, doc.data);
+    for (const doc of source.flat[from] ?? []) {
+      const data = from === 'OrderAudits' ? migratedAudit(doc.data, targetIds, { businessId }) : doc.data;
+      add(`${base}/${to}`, `${base}/${to}/${doc.id}`, data);
+    }
   }
 
   const admins = [];
+  const rolesKept = [];
   const sourceProfiles = new Map(source.users.map((doc) => [doc.id, doc.data]));
   const profiles = new Map(sourceProfiles);
   for (const [uid, account] of extraAdmins) {
@@ -128,9 +172,24 @@ export function planCopy(source, { businessId = BUSINESS_ID, existingOwners = ne
   }
   for (const [uid, profile] of [...profiles].sort(([a], [b]) => a.localeCompare(b))) {
     const makeAdmin = extraAdmins.has(uid);
-    const data = makeAdmin ? { ...profile, role: ADMIN_ROLE } : profile;
+    const wanted = makeAdmin ? { ...profile, role: ADMIN_ROLE } : profile;
+    let data = wanted;
+    const existing = existingUsers.get(uid);
+    if (existing) {
+      data = withRole(wanted, existing.role);
+    } else if (removedAdmins.has(uid) && wanted.role === ADMIN_ROLE) {
+      data = { ...wanted, role: '' };
+    }
+    if (wanted.role === ADMIN_ROLE && data.role !== ADMIN_ROLE) {
+      rolesKept.push({
+        uid,
+        role: data.role ?? null,
+        reason: existing ? 'existing profile (roles are never changed by a re-run)' : 'removed admin',
+      });
+    }
     add(`${base}/Users`, `${base}/Users/${uid}`, data);
-    if (data.role === ADMIN_ROLE) {
+    // Registry entries only for admins the source or --admin-email names, who are still admins.
+    if (wanted.role === ADMIN_ROLE && data.role === ADMIN_ROLE && !removedAdmins.has(uid)) {
       const email = typeof data.email === 'string' && data.email ? data.email : (extraAdmins.get(uid)?.email ?? '');
       const wasAdmin = sourceProfiles.get(uid)?.role === ADMIN_ROLE;
       admins.push({ uid, email, source: wasAdmin ? 'existing admin' : '--admin-email' });
@@ -147,13 +206,12 @@ export function planCopy(source, { businessId = BUSINESS_ID, existingOwners = ne
   for (const doc of source.carts) add(`${base}/Users/*/Cart`, `${base}/Users/${doc.uid}/Cart/${doc.id}`, doc.data);
   for (const doc of source.favorites) add(`${base}/Users/*/Favorites`, `${base}/Users/${doc.uid}/Favorites/${doc.id}`, doc.data);
 
-  const { targetIds, renamed } = assignOrderIds(source.orders, existingOwners);
   for (const doc of source.orders) {
     const targetId = targetIds.get(`${doc.uid}/${doc.id}`);
     add(`${base}/Orders`, `${base}/Orders/${targetId}`, migratedOrder(doc.data, doc.uid, { businessId }));
   }
 
-  return { items, renamed, admins, expected };
+  return { items, renamed, admins, rolesKept, expected };
 }
 
 /**

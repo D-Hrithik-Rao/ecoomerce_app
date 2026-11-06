@@ -1,19 +1,24 @@
 /**
- * Babli Fashions admin Cloud Functions (2nd gen).
+ * Multi-business admin Cloud Functions (2nd gen).
  *
- * Callables (region REGION in src/config.ts, called by the Flutter admin
- * dashboard; every one requires an admin: claim `admin: true` AND
- * Users/{uid}.role == 'admin'):
- *   setAdminRole({uid, admin})            -> {uid, admin}
+ * NOT DEPLOYED in v1: the platform runs on the free Spark plan
+ * (MULTI_BUSINESS_SPEC.md §0) and nothing in the apps depends on these.
+ * They are kept compiling and tested for a later Blaze upgrade; the apps
+ * use them only when built with FUNCTIONS_ENABLED=true.
+ *
+ * Callables (region REGION in src/config.ts). The caller must be an admin
+ * of the business its token tenant maps to (Tenants/{tenantId or _default}):
+ * Businesses/{bid}/Users/{uid}.role == 'admin', token tenant ==
+ * Businesses/{bid}.tenantId, and the business active.
  *   setUserAccountStatus({uid, status})   -> {uid, status, authDisabled}
  *   deleteUserAccount({uid})              -> {uid, authDeleted, profileDeleted, ordersRetained}
  *
  * Firestore trigger:
- *   onOrderCreated  Users/{userId}/Orders/{orderId}: stamps code, status,
- *                   orderStatus, userId, createdAt and writes the price check
- *                   to OrderAudits/{orderId}.
+ *   onOrderCreated  Businesses/{businessId}/Orders/{orderId}: fills any
+ *                   backend field checkout left out (normally none) and
+ *                   writes the price check to
+ *                   Businesses/{businessId}/OrderAudits/{orderId}.
  */
-export { setAdminRole } from './callables/setAdminRole';
 export { setUserAccountStatus } from './callables/setUserAccountStatus';
 export { deleteUserAccount } from './callables/deleteUserAccount';
 export { onOrderCreated } from './triggers/onOrderCreated';

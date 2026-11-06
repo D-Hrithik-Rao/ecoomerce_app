@@ -48,6 +48,28 @@ export async function existingOrderOwners(db, businessId, orderIds) {
   return owners;
 }
 
+/**
+ * uid -> {role} of each Businesses/{bid}/Users/{uid} that already exists
+ * (role undefined when the document has none). A re-run keeps these roles.
+ */
+export async function existingBusinessUsers(db, businessId, uids) {
+  const found = new Map();
+  const ids = [...uids];
+  for (let i = 0; i < ids.length; i += 100) {
+    const refs = ids.slice(i, i + 100).map((uid) => db.doc(`Businesses/${businessId}/Users/${uid}`));
+    if (refs.length === 0) continue;
+    const snapshots = await db.getAll(...refs);
+    for (const snapshot of snapshots) if (snapshot.exists) found.set(snapshot.id, { role: snapshot.get('role') });
+  }
+  return found;
+}
+
+/** uids whose Businesses/{bid}/Admins/{uid} has status 'removed' (removed by the Super Admin). */
+export async function removedAdminUids(db, businessId) {
+  const snapshot = await db.collection(`Businesses/${businessId}/Admins`).where('status', '==', 'removed').get();
+  return new Set(snapshot.docs.map((doc) => doc.id));
+}
+
 /** Every account of an Auth instance (1000 per page). */
 export async function listAllUsers(auth) {
   const users = [];

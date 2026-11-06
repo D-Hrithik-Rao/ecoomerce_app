@@ -116,7 +116,8 @@ describe('migrate', () => {
     assert.deepEqual(await data('Businesses/babli/Users/u2'), await data('Users/u2'));
     assert.deepEqual(await data('Businesses/babli/Users/u2/Cart/c1'), await data('Users/u2/Cart/c1'));
     assert.deepEqual(await data('Businesses/babli/Users/u2/Favorites/p1'), await data('Users/u2/Favorites/p1'));
-    assert.deepEqual(await data('Businesses/babli/OrderAudits/o1'), await data('OrderAudits/o1'));
+    assert.deepEqual(await data('Businesses/babli/OrderAudits/o1'), { ...(await data('OrderAudits/o1')), orderPath: 'Businesses/babli/Orders/o1' },
+      'the audit points at the migrated order');
     assert.deepEqual(await data('Businesses/babli/AuditLog/a1'), await data('AdminAuditLog/a1'));
     assert.equal(await size('Businesses/babli/Banners'), 1);
 
@@ -178,6 +179,40 @@ describe('migrate', () => {
     assert.equal((await data('Businesses/babli/Products/p1')).title, 'Tee', 'overwritten from the source');
     assert.equal((await data('Businesses/babli')).status, 'locked', 'a lock is never undone by the migration');
     assert.equal((await migrationRuns()).length, 4, 'one record per --apply run');
+  });
+
+  test('--force never gives a removed admin the role back, and keeps roles set in the new app', async () => {
+    await seedLegacy();
+    await db.doc('OrderAudits/o1_u3').set({ orderPath: 'Users/u3/Orders/o1', ok: false });
+    assert.equal((await migrate('--apply')).code, 0);
+    assert.equal((await data('Businesses/babli/OrderAudits/o1_u3')).orderPath, 'Businesses/babli/Orders/o1_u3', 'audits follow the clash rename');
+
+    // The Super Admin removes u1 (spec §0.1 batch); u3 becomes an admin with a key in the new app.
+    await db.doc('Businesses/babli/Users/u1').update({ role: '' });
+    await db.doc('Businesses/babli/Admins/u1').update({ status: 'removed', removedAt: T0, removedBy: 'sa1' });
+    await db.doc('Businesses/babli/Users/u3').update({ role: 'admin' });
+    await db.doc('Businesses/babli/Users/u1').update({ lastName: 'Rao (new app)' });
+
+    const forced = await migrate('--apply', '--force');
+    assert.equal(forced.code, 0, forced.output);
+    assert.match(forced.output, /Businesses\/babli\/Users\/u1 is not made an admin/);
+    const u1 = await data('Businesses/babli/Users/u1');
+    assert.equal(u1.role, '', 'a removed admin stays removed');
+    assert.equal(u1.lastName, 'Rao', 'the other fields are still overwritten by --force');
+    const registry = await data('Businesses/babli/Admins/u1');
+    assert.equal(registry.status, 'removed');
+    assert.equal(registry.removedBy, 'sa1');
+    assert.equal((await data('Businesses/babli/Users/u3')).role, 'admin', 'a role set in the new app is kept');
+    assert.equal(await data('Businesses/babli/Admins/u3'), null, 'the migration adds no registry entry for it');
+
+    // --admin-email cannot bring the role back either.
+    const again = await migrate('--apply', '--force', '--admin-email', 'owner@example.com');
+    assert.equal(again.code, 0, again.output);
+    assert.equal((await data('Businesses/babli/Users/u1')).role, '');
+    assert.equal((await data('Businesses/babli/Admins/u1')).status, 'removed');
+    const runs = await migrationRuns();
+    assert.ok(runs.every((run) => run.status === 'success'));
+    assert.ok(runs.some((run) => run.rolesKept?.some((kept) => kept.uid === 'u1' && kept.role === '')));
   });
 
   test('--admin-email makes another account an admin of babli', async () => {

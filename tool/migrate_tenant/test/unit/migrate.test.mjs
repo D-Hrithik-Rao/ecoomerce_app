@@ -15,7 +15,7 @@ import { parseMigrateArgs } from '../../src/args.js';
 import { importRecord, planAuthImport, scryptHashOption } from '../../src/auth-import.js';
 import { checkBackupRoot, writeBackup } from '../../src/backup.js';
 import { ensureTenantExists, makeRunId } from '../../src/migrate.js';
-import { assignOrderIds, migratedOrder, planCopy, sourceCounts, verifyPlanned } from '../../src/plan.js';
+import { assignOrderIds, migratedAudit, migratedOrder, planCopy, sourceCounts, verifyPlanned } from '../../src/plan.js';
 import { eligibleRun } from '../../src/purge.js';
 
 const projectRoot = path.resolve(import.meta.dirname, '..', '..', '..', '..');
@@ -92,6 +92,45 @@ describe('planning', () => {
     assert.equal(created.role, 'admin');
     assert.equal(created.firstName, 'New');
     assert.deepEqual(plan.admins.map((a) => [a.uid, a.source]), [['u1', 'existing admin'], ['u2', '--admin-email'], ['u9', '--admin-email']]);
+  });
+
+  test('OrderAudits point at the migrated order (clash renames included); other orderPaths are kept', () => {
+    const targetIds = new Map([['u1/o1', 'o1'], ['u3/o1', 'o1_u3']]);
+    assert.deepEqual(migratedAudit({ orderPath: 'Users/u1/Orders/o1', ok: true }, targetIds), { orderPath: 'Businesses/babli/Orders/o1', ok: true });
+    assert.equal(migratedAudit({ orderPath: 'Users/u3/Orders/o1' }, targetIds).orderPath, 'Businesses/babli/Orders/o1_u3');
+    assert.equal(migratedAudit({ orderPath: 'Users/u9/Orders/o7' }, targetIds).orderPath, 'Businesses/babli/Orders/o7', 'an order no longer in the source keeps its id');
+    for (const data of [{ orderPath: 'Businesses/babli/Orders/o1' }, { orderPath: 'weird' }, { ok: true }]) {
+      assert.deepEqual(migratedAudit(data, targetIds), data);
+    }
+    const plan = planCopy(source());
+    assert.deepEqual(plan.items.find((item) => item.path === 'Businesses/babli/OrderAudits/o1').data, { orderPath: 'Businesses/babli/Orders/o1' });
+  });
+
+  test('re-run: the role of an existing target profile is never changed (a removed admin stays removed)', () => {
+    const existingUsers = new Map([['u1', { role: '' }], ['u2', { role: 'admin' }]]);
+    const plan = planCopy(source(), { existingUsers, extraAdmins: new Map([['u2', { email: 'ravi@example.com' }]]) });
+    const u1 = plan.items.find((item) => item.path === 'Businesses/babli/Users/u1').data;
+    assert.equal(u1.role, '', 'the source role admin does not come back');
+    assert.equal(u1.firstName, 'Asha', 'the other fields are still copied');
+    assert.equal(plan.items.some((item) => item.path === 'Businesses/babli/Admins/u1'), false, 'no registry entry for a removed admin');
+    assert.deepEqual(plan.rolesKept, [{ uid: 'u1', role: '', reason: 'existing profile (roles are never changed by a re-run)' }]);
+    // An admin activated in the new app keeps role admin although the source has none.
+    assert.equal(plan.items.find((item) => item.path === 'Businesses/babli/Users/u2').data.role, 'admin');
+
+    // A target without a role field gets none, even when the source or --admin-email says admin.
+    const noRole = planCopy(source(), { existingUsers: new Map([['u1', { role: undefined }]]) });
+    assert.equal('role' in noRole.items.find((item) => item.path === 'Businesses/babli/Users/u1').data, false);
+    assert.deepEqual(noRole.admins, []);
+  });
+
+  test("admins whose Admins/{uid} is 'removed' get no registry entry and no admin role", () => {
+    const plan = planCopy(source(), { removedAdmins: new Set(['u1']) });
+    assert.equal(plan.items.some((item) => item.path === 'Businesses/babli/Admins/u1'), false);
+    assert.equal(plan.items.find((item) => item.path === 'Businesses/babli/Users/u1').data.role, '');
+    assert.deepEqual(plan.admins, []);
+    assert.deepEqual(plan.rolesKept.map((kept) => [kept.uid, kept.reason]), [['u1', 'removed admin']]);
+    // Without existing targets nothing changes: a first run still migrates the admin.
+    assert.equal(planCopy(source()).items.some((item) => item.path === 'Businesses/babli/Admins/u1'), true);
   });
 
   test('source counts', () => {

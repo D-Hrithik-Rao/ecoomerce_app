@@ -4,10 +4,12 @@ import { describe, it } from 'node:test';
 import { HttpsError } from 'firebase-functions/v2/https';
 
 import {
+  businessStatus,
   checkCallerAccount,
-  createAdminGuard,
+  createBusinessAdminGuard,
   isTokenStale,
   MESSAGES,
+  type BusinessInfo,
   type CallerAccount,
 } from '../../src/auth/adminGuard';
 
@@ -39,9 +41,9 @@ describe('isTokenStale', () => {
 });
 
 describe('checkCallerAccount', () => {
-  const admin: CallerAccount = { disabled: false, customClaims: { admin: true }, tokensValidAfterTime: utc(NOW_S - 60) };
+  const admin: CallerAccount = { disabled: false, tokensValidAfterTime: utc(NOW_S - 60) };
 
-  it('accepts an enabled account with the admin claim and a current token', () => {
+  it('accepts an enabled account with a current token (no claim needed)', () => {
     assert.equal(checkCallerAccount(admin, NOW_S), null);
   });
 
@@ -59,42 +61,62 @@ describe('checkCallerAccount', () => {
       { code: 'unauthenticated', message: MESSAGES.sessionExpired },
     );
   });
+});
 
-  it('rejects an account whose current claims lack admin: true (even if the old token had it)', () => {
-    for (const customClaims of [undefined, null, {}, { admin: false }, { admin: 'true' }]) {
-      assert.deepEqual(checkCallerAccount({ ...admin, customClaims }, NOW_S), { code: 'permission-denied', message: MESSAGES.onlyAdmins });
-    }
+describe('businessStatus', () => {
+  it("defaults to 'active' like the rules (get('status', 'active'))", () => {
+    assert.equal(businessStatus({}), 'active');
+    assert.equal(businessStatus({ status: 'locked' }), 'locked');
+    assert.equal(businessStatus({ status: null }), null);
   });
 });
 
-describe('createAdminGuard (assertAdmin)', () => {
-  type Fixture = { accounts: Record<string, CallerAccount>; roles: Record<string, unknown> };
-  const fixture: Fixture = {
-    accounts: {
-      alice: { disabled: false, customClaims: { admin: true } },
-      claimOnly: { disabled: false, customClaims: { admin: true } },
-      roleOnly: { disabled: false, customClaims: {} },
-      disabledAdmin: { disabled: true, customClaims: { admin: true } },
-      revokedAdmin: { disabled: false, customClaims: { admin: true }, tokensValidAfterTime: utc(NOW_S) },
-    },
-    roles: { alice: 'admin', roleOnly: 'admin', disabledAdmin: 'admin', revokedAdmin: 'admin', claimOnly: 'customer' },
+describe('createBusinessAdminGuard (assertBusinessAdmin)', () => {
+  // Tenants: '' (_default) -> babli, 't-acme' -> acme, 't-ghost' -> a missing business,
+  // 't-moved' -> babli (whose tenantId is '', so the mapping is stale).
+  const tenants: Record<string, string> = { _default: 'babli', 't-acme': 'acme', 't-ghost': 'ghost', 't-moved': 'babli' };
+  const businesses: Record<string, BusinessInfo> = {
+    babli: { tenantId: '', status: 'active' },
+    acme: { tenantId: 't-acme' },
+    locked: { tenantId: 't-locked', status: 'locked' },
+  };
+  tenants['t-locked'] = 'locked';
+  const roles: Record<string, unknown> = {
+    'babli/alice': 'admin', 'babli/carl': undefined, 'babli/former': '', 'babli/disabledAdmin': 'admin',
+    'babli/revokedAdmin': 'admin', 'acme/alice': 'admin', 'acme/zoe': 'admin', 'locked/lou': 'admin',
+  };
+  const accounts: Record<string, CallerAccount> = {
+    '/alice': { disabled: false }, '/carl': { disabled: false }, '/former': { disabled: false },
+    '/disabledAdmin': { disabled: true }, '/revokedAdmin': { disabled: false, tokensValidAfterTime: utc(NOW_S) },
+    't-acme/zoe': { disabled: false }, 't-locked/lou': { disabled: false },
   };
   const calls: string[] = [];
-  const assertAdmin = createAdminGuard({
-    async getAccount(uid) {
-      calls.push(`account:${uid}`);
-      return fixture.accounts[uid] ?? null;
+  const assertBusinessAdmin = createBusinessAdminGuard({
+    async getTenantBusiness(key) {
+      calls.push(`tenant:${key}`);
+      return tenants[key] ?? null;
     },
-    async getProfileRole(uid) {
-      calls.push(`role:${uid}`);
-      return fixture.roles[uid];
+    async getBusiness(bid) {
+      calls.push(`business:${bid}`);
+      return businesses[bid] ?? null;
+    },
+    async getProfileRole(bid, uid) {
+      calls.push(`role:${bid}/${uid}`);
+      return roles[`${bid}/${uid}`];
+    },
+    async getAccount(tenantId, uid) {
+      calls.push(`account:${tenantId}/${uid}`);
+      return accounts[`${tenantId}/${uid}`] ?? null;
     },
   });
-  const request = (uid: string | null, authTime: unknown = NOW_S) =>
-    ({ auth: uid === null ? undefined : { uid, token: { auth_time: authTime } as never, rawToken: 'raw' } });
+  const request = (uid: string | null, { tenant, authTime = NOW_S }: { tenant?: string; authTime?: unknown } = {}) => ({
+    auth: uid === null
+      ? undefined
+      : { uid, token: { auth_time: authTime, firebase: tenant === undefined ? {} : { tenant } } as never, rawToken: 'raw' },
+  });
 
-  async function rejectsWith(uid: string | null, code: string, message: string, authTime?: unknown) {
-    await assert.rejects(assertAdmin(request(uid, authTime)), (error: unknown) => {
+  async function rejectsWith(promise: Promise<unknown>, code: string, message: string) {
+    await assert.rejects(promise, (error: unknown) => {
       assert.ok(error instanceof HttpsError);
       assert.equal(error.code, code);
       assert.equal(error.message, message);
@@ -102,35 +124,57 @@ describe('createAdminGuard (assertAdmin)', () => {
     });
   }
 
-  it('returns the caller uid for an admin (claim AND role)', async () => {
-    assert.deepEqual(await assertAdmin(request('alice')), { uid: 'alice' });
+  it('returns uid, bid and tenantId for an admin of the project-pool business (Tenants/_default)', async () => {
+    calls.length = 0;
+    assert.deepEqual(await assertBusinessAdmin(request('alice'), { write: true }), { uid: 'alice', bid: 'babli', tenantId: '' });
+    assert.ok(calls.includes('tenant:_default'));
+    assert.ok(calls.includes('account:/alice'), 'the project-level Auth is used for tenantId ""');
+  });
+
+  it("resolves bid from the token's tenant and reads the account in that tenant", async () => {
+    calls.length = 0;
+    assert.deepEqual(await assertBusinessAdmin(request('zoe', { tenant: 't-acme' })), { uid: 'zoe', bid: 'acme', tenantId: 't-acme' });
+    assert.deepEqual(calls.filter((call) => call.startsWith('tenant:') || call.startsWith('account:')), ['tenant:t-acme', 'account:t-acme/zoe']);
   });
 
   it('rejects unauthenticated calls before reading anything', async () => {
     calls.length = 0;
-    await rejectsWith(null, 'unauthenticated', MESSAGES.signIn);
+    await rejectsWith(assertBusinessAdmin(request(null)), 'unauthenticated', MESSAGES.signIn);
     assert.deepEqual(calls, []);
   });
 
-  it('requires both the claim and the role, like firestore.rules', async () => {
-    await rejectsWith('claimOnly', 'permission-denied', MESSAGES.onlyAdmins);
-    await rejectsWith('roleOnly', 'permission-denied', MESSAGES.onlyAdmins);
+  it('never takes the business from elsewhere: an admin of babli is no admin in another tenant', async () => {
+    // alice has role admin in acme too, but signs in without a tenant: she acts on babli only.
+    assert.equal((await assertBusinessAdmin(request('alice'))).bid, 'babli');
+    // A token of an unmapped tenant, a mapping to a missing business, or a stale mapping is refused.
+    await rejectsWith(assertBusinessAdmin(request('alice', { tenant: 't-unknown' })), 'permission-denied', MESSAGES.onlyAdmins);
+    await rejectsWith(assertBusinessAdmin(request('alice', { tenant: 't-ghost' })), 'permission-denied', MESSAGES.onlyAdmins);
+    await rejectsWith(assertBusinessAdmin(request('alice', { tenant: 't-moved' })), 'permission-denied', MESSAGES.onlyAdmins);
+  });
+
+  it("requires role 'admin' on the business profile (shoppers and removed admins are refused)", async () => {
+    await rejectsWith(assertBusinessAdmin(request('carl')), 'permission-denied', MESSAGES.onlyAdmins);
+    await rejectsWith(assertBusinessAdmin(request('former')), 'permission-denied', MESSAGES.onlyAdmins);
   });
 
   it('rejects deleted, disabled and revoked admins', async () => {
-    await rejectsWith('ghost', 'unauthenticated', MESSAGES.accountMissing);
-    await rejectsWith('disabledAdmin', 'permission-denied', MESSAGES.accountDisabled);
-    await rejectsWith('revokedAdmin', 'unauthenticated', MESSAGES.sessionExpired, NOW_S - 30);
+    await rejectsWith(assertBusinessAdmin(request('ghost')), 'unauthenticated', MESSAGES.accountMissing);
+    await rejectsWith(assertBusinessAdmin(request('disabledAdmin')), 'permission-denied', MESSAGES.accountDisabled);
+    await rejectsWith(assertBusinessAdmin(request('revokedAdmin', { authTime: NOW_S - 30 })), 'unauthenticated', MESSAGES.sessionExpired);
+    assert.equal((await assertBusinessAdmin(request('revokedAdmin', { authTime: NOW_S + 1 }))).uid, 'revokedAdmin');
   });
 
-  it('accepts a revoked admin who signed in again after the revocation', async () => {
-    assert.deepEqual(await assertAdmin(request('revokedAdmin', NOW_S + 1)), { uid: 'revokedAdmin' });
+  it('refuses writes while the business is locked, and allows reads', async () => {
+    await rejectsWith(assertBusinessAdmin(request('lou', { tenant: 't-locked' }), { write: true }), 'permission-denied', MESSAGES.businessLocked);
+    assert.equal((await assertBusinessAdmin(request('lou', { tenant: 't-locked' }))).bid, 'locked');
   });
 
   it('propagates lookup failures (they become an internal error with a message)', async () => {
-    const failing = createAdminGuard({
-      getAccount: async () => { throw new Error('auth down'); },
+    const failing = createBusinessAdminGuard({
+      getTenantBusiness: async () => 'babli',
+      getBusiness: async () => ({ tenantId: '' }),
       getProfileRole: async () => 'admin',
+      getAccount: async () => { throw new Error('auth down'); },
     });
     await assert.rejects(failing(request('alice')), /auth down/);
   });

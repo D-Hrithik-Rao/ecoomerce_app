@@ -33,16 +33,8 @@ export const SERVICE_ACCOUNT: string | undefined = undefined;
 /** Upper bound on concurrently running instances per function (cost guard). */
 export const MAX_INSTANCES = 10;
 
-/** Firestore collections, named exactly as in the Flutter app. */
-export const COLLECTIONS = {
-  users: 'Users',
-  orders: 'Orders',
-  cart: 'Cart',
-  favorites: 'Favorites',
-  products: 'Products',
-  orderAudits: 'OrderAudits',
-  adminAuditLog: 'AdminAuditLog',
-} as const;
+// Firestore paths (business-scoped, as in the Flutter app) live in
+// src/lib/paths.ts.
 
 const serviceAccountOption = SERVICE_ACCOUNT ? { serviceAccount: SERVICE_ACCOUNT } : {};
 

@@ -41,7 +41,7 @@ What a run does:
    | `Categories`, `Products`, `Banners` | `Businesses/babli/…` |
    | `Users/{uid}` + `Cart` + `Favorites` | `Businesses/babli/Users/{uid}/…` |
    | `Users/{uid}/Orders/{oid}` | `Businesses/babli/Orders/{oid}`, adding `userId` (if missing), `businessId: 'babli'`, `paymentMethod: 'cod'`, `shippingFee: 99` and `codCharge: 0` when missing |
-   | `OrderAudits` | `Businesses/babli/OrderAudits` |
+   | `OrderAudits` | `Businesses/babli/OrderAudits`, with `orderPath` rewritten from `Users/{uid}/Orders/{oid}` to the order's new path `Businesses/babli/Orders/{oid}` (or `{oid}_{uid}` after a clash rename) |
    | `AdminAuditLog` | `Businesses/babli/AuditLog` |
 
    When two users have an order with the same id, the smallest uid keeps the id. The others get `{oid}_{uid}`. Every rename is printed and recorded.
@@ -67,6 +67,8 @@ What a run does:
 - Identical targets are skipped. New source documents (late changes) are copied.
 - Targets that differ, for example orders changed in the new app after go-live, are **reported and kept**. `--force` overwrites them with the source. Read the "Targets that differ" list before you use it.
 - Only `businessId` and `tenantId` of `Businesses/babli` are ever compared or changed, so a lock or the Super Admin's edits survive `--force`.
+- **Roles are never changed by a re-run.** When `Businesses/babli/Users/{uid}` already exists, its `role` is kept exactly as it is, even with `--force` or `--admin-email`: an admin removed by the Super Admin (role `''`) does not get admin back, and an admin activated with a key in the new app stays admin. The run prints a warning for each kept role and records them (`rolesKept`) in `MigrationRuns`. To make someone an admin again, use an admin key.
+- `Businesses/babli/Admins/{uid}` entries with `status: 'removed'` are never written again, and such a user gets no admin role.
 - `Public/profile`, `Settings/store` and `Integrations/cod` are never overwritten.
 - The source is **never deleted** by the migration.
 
@@ -97,13 +99,14 @@ It writes a fresh backup before deleting and records `MigrationRuns/{runId}` (`k
 
 ```powershell
 cd tool\migrate_tenant
-npm run test:unit        # planning, clashes, arguments, account import plan, backup location, purge age
+npm run test:unit        # planning (clashes, kept roles, audit paths), arguments, account import plan, backup location, purge age
 npm run test:emulators   # uses tool/admin's emulator runner (demo-babli-admin, Auth + Firestore)
 ```
 
 The emulator tests cover:
 - dry run versus `--apply`;
 - the idempotent re-run, differing targets and `--force`;
+- `--force` after an admin removal (the role and the removed registry entry stay), and `OrderAudits` paths;
 - the clash rename;
 - verification counts and the `MigrationRuns` record;
 - `--admin-email`;

@@ -2,7 +2,7 @@
   "name": "babli-fashion-functions",
   "version": "1.0.0",
   "private": true,
-  "description": "Admin Cloud Functions for Babli Fashions: setAdminRole, setUserAccountStatus and deleteUserAccount callables plus the onOrderCreated Firestore trigger.",
+  "description": "Multi-business admin Cloud Functions (not deployed on the free Spark plan): setUserAccountStatus and deleteUserAccount callables plus the onOrderCreated Firestore trigger, all business-scoped.",
   "main": "lib/index.js",
   "engines": {
     "node": "22"

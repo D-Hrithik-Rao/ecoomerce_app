@@ -1,5 +1,6 @@
-# Build output (lib/ is rebuilt by the predeploy hook: npm run build)
-lib/
+# Build output (lib/ is rebuilt by the predeploy hook: npm run build).
+# Anchored: a bare "lib/" would also ignore the sources in src/lib/.
+/lib/
 test/.build/
 node_modules/
 

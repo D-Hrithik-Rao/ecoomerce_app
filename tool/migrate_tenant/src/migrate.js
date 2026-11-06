@@ -26,7 +26,9 @@ import { checkBackupRoot, defaultBackupRoot, writeBackup } from './backup.js';
 import {
   BUSINESS_ID, BUSINESS_NAME, DEFAULT_SHIPPING_FEE, clashingOrderIds, planCopy, sourceCounts, verifyPlanned,
 } from './plan.js';
-import { accountForBackup, existingOrderOwners, listAllUsers, readSource, unknownRootCollections } from './source.js';
+import {
+  accountForBackup, existingBusinessUsers, existingOrderOwners, listAllUsers, readSource, removedAdminUids, unknownRootCollections,
+} from './source.js';
 
 /** "20261106-142233-a1b2": sortable, unique enough for one operator. */
 export function makeRunId(now = new Date()) {
@@ -148,7 +150,10 @@ export async function runMigrate(session, args, { projectRoot, now = new Date() 
   // 2-4. Business documents, data copy and admins.
   const clashIds = [...clashingOrderIds(source.orders).keys()];
   const owners = await existingOrderOwners(db, BUSINESS_ID, clashIds);
-  const copy = planCopy(source, { businessId: BUSINESS_ID, existingOwners: owners, extraAdmins });
+  const profileUids = new Set([...source.users.map((doc) => doc.id), ...extraAdmins.keys()]);
+  const existingUsers = await existingBusinessUsers(db, BUSINESS_ID, profileUids);
+  const removedAdmins = await removedAdminUids(db, BUSINESS_ID);
+  const copy = planCopy(source, { businessId: BUSINESS_ID, existingOwners: owners, extraAdmins, existingUsers, removedAdmins });
   const items = [
     ...platformBootstrapItems(),
     ...businessBootstrapItems({ businessId: BUSINESS_ID, name: BUSINESS_NAME, tenantId, shippingFee: DEFAULT_SHIPPING_FEE }),
@@ -165,6 +170,9 @@ export async function runMigrate(session, args, { projectRoot, now = new Date() 
   io.info('');
   io.info(copy.admins.length > 0 ? `Admins of ${BUSINESS_ID} (role 'admin' + Admins/{uid}, keyId 'migrated'):` : `No admins found: activate one later with an admin key, or re-run with --admin-email.`);
   for (const admin of copy.admins) io.info(`  - ${admin.email || '(no email)'} (${admin.uid}, ${admin.source})`);
+  for (const kept of copy.rolesKept) {
+    io.warn(`${BUSINESSES}/${BUSINESS_ID}/Users/${kept.uid} is not made an admin: ${kept.reason}; its role stays ${JSON.stringify(kept.role ?? '(none)')}. Use an admin key to make them an admin again.`);
+  }
 
   // 5 (plan). Sign-in accounts into the tenant.
   let authPlan = null;
@@ -182,7 +190,7 @@ export async function runMigrate(session, args, { projectRoot, now = new Date() 
   }
 
   const summary = {
-    runId, backupDir, counts, renamed: copy.renamed, admins: copy.admins, planned,
+    runId, backupDir, counts, renamed: copy.renamed, admins: copy.admins, rolesKept: copy.rolesKept, planned,
     results: summarize(planned, { force: args.force }), authPlan,
   };
   if (args.dryRun) {
@@ -236,6 +244,7 @@ export async function runMigrate(session, args, { projectRoot, now = new Date() 
     verification: verification.byLabel,
     renamedOrders: copy.renamed,
     admins: copy.admins,
+    rolesKept: copy.rolesKept,
     auth: authPlan ? {
       imported: authResult?.imported ?? 0,
       failures: authResult?.failures ?? [],
