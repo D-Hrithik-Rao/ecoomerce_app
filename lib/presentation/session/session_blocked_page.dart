@@ -52,7 +52,7 @@ class _SessionBlockedPageState extends State<SessionBlockedPage> {
     }
   }
 
-  Future<void> _openSignIn(BuildContext context) async => widget.resolver.afterSignOut(context);
+  Future<void> _openSignIn(BuildContext context) async => widget.resolver.openSignIn(context);
 
   @override
   Widget build(BuildContext context) {

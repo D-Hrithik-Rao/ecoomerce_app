@@ -1,4 +1,5 @@
 import 'package:babli_fashion/core/di/locator.dart';
+import 'package:babli_fashion/domain/auth/entity/session_role.dart';
 import 'package:babli_fashion/domain/banner/entity/banner.dart';
 import 'package:flutter/material.dart';
 
@@ -24,8 +25,14 @@ class AdminHost {
   /// Live preview of a banner in the banner editor. Null hides the preview.
   final Widget Function(BuildContext context, BannerEntity banner) ? bannerPreview;
 
+  /// The screen AdminGuard shows when the session resolves to [role]
+  /// instead of an admin one (e.g. a locked business). Null, or a null
+  /// result: the generic "Admin access required".
+  final Widget ? Function(BuildContext context, SessionRole role) ? refusedView;
+
   const AdminHost({
     this.openStore,
+    this.refusedView,
     AdminHostNavigation ? onSignedOut,
     AdminHostNavigation ? leaveAdmin,
     this.bannerPreview,

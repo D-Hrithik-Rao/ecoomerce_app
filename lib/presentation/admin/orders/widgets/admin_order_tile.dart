@@ -101,7 +101,8 @@ class AdminOrderTile extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Text(
-                  AdminFormat.currency(order.recordedTotal),
+                  // What the courier collects: items + shipping + COD charge.
+                  AdminFormat.currency(order.grandTotal),
                   style: TextStyle(
                     color: palette.textPrimary,
                     fontSize: 15,

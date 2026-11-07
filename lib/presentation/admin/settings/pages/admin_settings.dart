@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../../bloc/admin_nav_cubit.dart';
 import '../../widgets/admin_app_bar.dart';
 import '../bloc/admin_settings_cubits.dart';
 import '../widgets/amc_tab.dart';
@@ -24,6 +25,12 @@ class AdminSettingsPage extends StatelessWidget {
     } catch (_) {
       shellAmc = null;
     }
+    AdminNavCubit ? nav;
+    try {
+      nav = BlocProvider.of<AdminNavCubit>(context);
+    } catch (_) {
+      nav = null;
+    }
     return MultiBlocProvider(
       providers: [
         BlocProvider(create: (context) => StoreSettingsCubit()..load()),
@@ -36,7 +43,11 @@ class AdminSettingsPage extends StatelessWidget {
       ],
       child: DefaultTabController(
         length: 3,
-        child: Scaffold(
+        // Opened for a section (e.g. the AMC banner): start there.
+        initialIndex: nav?.state.settingsSection?.index ?? 0,
+        child: _SectionRequests(
+          nav: nav,
+          child: Scaffold(
           appBar: const AdminAppBar(
             title: 'Settings',
             bottom: TabBar(
@@ -57,7 +68,32 @@ class AdminSettingsPage extends StatelessWidget {
             ],
           ),
         ),
+        ),
       ),
+    );
+  }
+}
+
+/// Moves to the Settings sub-tab another screen asks for while this page is
+/// already open (the shell keeps it alive).
+class _SectionRequests extends StatelessWidget {
+  final AdminNavCubit ? nav;
+  final Widget child;
+
+  const _SectionRequests({required this.nav, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    var cubit = nav;
+    if (cubit == null) return child;
+    return BlocListener<AdminNavCubit, AdminNavState>(
+      bloc: cubit,
+      listenWhen: (previous, current) => current.settingsRequest != previous.settingsRequest,
+      listener: (context, state) {
+        var section = state.settingsSection;
+        if (section != null) DefaultTabController.of(context).animateTo(section.index);
+      },
+      child: child,
     );
   }
 }

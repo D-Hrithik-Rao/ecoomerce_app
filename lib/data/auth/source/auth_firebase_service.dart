@@ -45,40 +45,66 @@ class AuthFirebaseServiceImpl extends AuthFirebaseService {
 
   @override
   Future<Either> signup(UserCreationReq user) async {
+    var email = (user.email ?? '').trim();
+    UserCredential created;
     try {
-
-      var returnedData = await _authInstance.createUserWithEmailAndPassword(
-        email: user.email!,
-        password: user.password!
+      created = await _authInstance.createUserWithEmailAndPassword(
+        email: email,
+        password: user.password ?? ''
       );
+    } on FirebaseAuthException catch (e) {
+      return Left(signupMessage(e.code));
+    } catch (e) {
+      return const Left(signupFailed);
+    }
 
-     await _db.doc(
-        _paths.user(returnedData.user!.uid)
-      ).set(
-        {
-          'firstName' : user.firstName,
-          'lastName' : user.lastName,
-          'email' : user.email,
-          'gender' : user.gender,
-          'age' : user.age,
-          'image' :returnedData.user!.photoURL,
-          'userId': returnedData.user!.uid
-        }
-      );
+    var account = created.user!;
+    try {
+      // validSignup compares this email with the token's email.
+      await _db.doc(_paths.user(account.uid)).set({
+        'firstName' : user.firstName,
+        'lastName' : user.lastName,
+        'email' : account.email ?? email,
+        'gender' : user.gender,
+        'age' : user.age,
+        'image' : account.photoURL,
+        'userId': account.uid
+      }).timeout(const Duration(seconds: 20));
+    } catch (e) {
+      // An account without its profile can't shop and blocks a new signup
+      // with the same email: remove the brand-new account again.
+      try {
+        await account.delete();
+      } catch (_) {}
+      try {
+        await _authInstance.signOut();
+      } catch (_) {}
+      return const Left(profileFailed);
+    }
+    return const Right('Sign up was successfull');
+  }
 
-      return const Right(
-        'Sign up was successfull'
-      );
+  static const signupFailed = 'Sign up failed. Please try again.';
+  static const profileFailed = "Your account couldn't be set up. Check your connection and try again.";
 
-    } on FirebaseAuthException catch(e){
-      String message = '';
-      
-      if(e.code == 'weak-password') {
-        message = 'The password provided is too weak';
-      } else if (e.code == 'email-already-in-use') {
-        message = 'An account already exists with that email.';
-      }
-      return Left(message);
+  /// The user-facing message for a sign-up [code] of Firebase
+  /// Authentication; never empty.
+  static String signupMessage(String code) {
+    switch (code) {
+      case 'weak-password':
+        return 'The password provided is too weak';
+      case 'email-already-in-use':
+        return 'An account already exists with that email.';
+      case 'invalid-email':
+        return 'Enter a valid email address.';
+      case 'network-request-failed':
+        return 'No internet connection. Please try again.';
+      case 'too-many-requests':
+        return 'Too many attempts. Please wait a moment and try again.';
+      case 'operation-not-allowed':
+        return "Sign up isn't available for this store right now. Please contact support.";
+      default:
+        return signupFailed;
     }
   }
   
@@ -176,7 +202,7 @@ class AuthFirebaseServiceImpl extends AuthFirebaseService {
   Future<bool> isAdmin({bool forceRefresh = false}) async {
     if (forceRefresh) return await checkSession() == SessionCheck.admin;
     var currentUser = _authInstance.currentUser;
-    if (currentUser == null) return false;
+    if (currentUser == null || !inBuildTenant(currentUser)) return false;
     return await roleFromDocuments(currentUser.uid) == SessionCheck.admin;
   }
 
@@ -195,6 +221,9 @@ class AuthFirebaseServiceImpl extends AuthFirebaseService {
   Future<SessionCheck> checkSession() async {
     var currentUser = _authInstance.currentUser;
     if (currentUser == null) return SessionCheck.expired;
+    // A session restored from another account pool (e.g. an install from
+    // before the business moved to its own tenant) can read nothing here.
+    if (!inBuildTenant(currentUser)) return SessionCheck.expired;
     try {
       await currentUser.getIdToken(true).timeout(const Duration(seconds: 6));
     } on FirebaseAuthException catch (e) {
@@ -214,6 +243,20 @@ class AuthFirebaseServiceImpl extends AuthFirebaseService {
       // Offline or slow network (timeout).
     }
     return roleFromDocuments(currentUser.uid);
+  }
+
+  /// True when [user] belongs to this build's account pool (`TENANT_ID`;
+  /// `''` is the project pool). Setting `FirebaseAuth.tenantId` only
+  /// affects new sign-ins, not a user restored from the device.
+  bool inBuildTenant(User user) => _tenantOf(user) == _paths.context.tenantId;
+
+  static String _tenantOf(User user) {
+    try {
+      return user.tenantId ?? '';
+    } catch (_) {
+      // Test doubles without a tenant (the real getter never throws).
+      return '';
+    }
   }
 
   /// The role of [uid] from `PlatformAdmins/{uid}`, the business `Users`

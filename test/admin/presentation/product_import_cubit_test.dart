@@ -199,7 +199,7 @@ void main() {
 
     expect(message, const Right<String, String>('Template saved. Add one row per product, then choose the file in step 2.'));
     expect(states.map((s) => (s as ProductImportStart).preparingTemplate), [true, false]);
-    expect(fakes.files.saves.single.$1, 'babli-products-template.xlsx');
+    expect(fakes.files.saves.single.$1, 'products-template.xlsx');
   });
 
   test('a cancelled template save returns no message', () async {

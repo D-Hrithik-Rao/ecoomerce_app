@@ -23,8 +23,10 @@ import '../source/admin_firebase.dart';
 import '../source/admin_image_uploader.dart';
 import '../source/cloudinary_uploader.dart';
 
-/// Products and categories in the existing `Products` / `Categories`
-/// collections, plus their images in Firebase Storage.
+/// Products and categories of this business (`Businesses/{bid}/Products`
+/// and `/Categories`), with their images on Cloudinary under
+/// `businesses/{bid}/…` (Firebase Storage only when Cloudinary is not
+/// configured; it is unused on the Spark plan).
 class AdminProductRepositoryImpl extends AdminProductRepository {
   static const _productMissing = 'This product no longer exists. Refresh and try again.';
   static const _categoryMissing = 'This category no longer exists. Refresh and try again.';

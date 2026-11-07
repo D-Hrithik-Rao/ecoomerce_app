@@ -90,6 +90,36 @@ void main() {
       expect(stats.generatedAt.isBefore(startedAt), isFalse);
     });
 
+    test('orders without a valid status take their stage from the timeline, like the Orders list', () async {
+      Map<String, dynamic> step(String title, bool done) =>
+        {'title': title, 'done': done, 'createdDate': Timestamp.fromDate(DateTime(2026, 10, 8))};
+      // A migrated order advanced to Delivered before checkout stamped status.
+      await firestore.collection('Businesses/babli/Orders').doc('o-legacy').set(checkoutOrder(
+        createdDate: DateTime(2026, 10, 7),
+        lineTotal: 1000,
+        extra: {'userId': 'u1', 'orderStatus': [
+          step('Order Placed', true), step('Order Confirmed', true), step('Shipped', true), step('Delivered', true),
+        ]},
+      ));
+      // A legacy status value.
+      await addOrder('u2', 'o-processing', DateTime(2026, 10, 8), 70, 'processing');
+
+      var stats = valueOf(await AdminDashboardRepositoryImpl(firestore: firestore).getDashboardStats());
+      expect(stats.totalOrders, 8);
+      expect(stats.ordersByStage[OrderStage.delivered], 3);
+      expect(stats.deliveredOrderValue, 1450);
+      expect(stats.ordersByStage[OrderStage.placed], 2, reason: 'o-placed and o-processing (no timeline)');
+      expect(stats.openOrderValue, 670);
+      expect(stats.recentOrders.first.orderId, 'o-processing');
+    });
+
+    test('all orders stamped: the aggregates alone decide', () async {
+      await firestore.doc('Businesses/babli/Orders/o-placed').update({'status': 'placed'});
+      var stats = valueOf(await AdminDashboardRepositoryImpl(firestore: firestore).getDashboardStats());
+      expect(stats.ordersByStage[OrderStage.placed], 1);
+      expect(stats.openOrderValue, 600);
+    });
+
     test('works on an empty project', () async {
       var stats = valueOf(await AdminDashboardRepositoryImpl(firestore: FakeFirebaseFirestore()).getDashboardStats());
 

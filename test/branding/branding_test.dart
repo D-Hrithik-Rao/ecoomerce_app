@@ -2,6 +2,7 @@ import 'package:babli_fashion/common/bloc/branding/branding_cubit.dart';
 import 'package:babli_fashion/core/configs/theme/app_palette.dart';
 import 'package:babli_fashion/core/configs/theme/app_theme.dart';
 import 'package:babli_fashion/data/business/repository/branding_repository_impl.dart';
+import 'package:babli_fashion/data/business/source/branding_cache.dart';
 import 'package:babli_fashion/domain/business/entities/branding.dart';
 import 'package:babli_fashion/domain/business/repository/business_repositories.dart';
 import 'package:babli_fashion/presentation/settings/pages/settings.dart';
@@ -49,7 +50,47 @@ void main() {
     });
   });
 
+  group('fallbacks per build', () {
+    test("only the Babli build falls back to Babli's name and logo", () {
+      expect(BrandingEntity.defaultBusinessNameFor('babli'), 'Babli Fashions');
+      expect(BrandingEntity.defaultBusinessNameFor('acme'), 'This store');
+      expect(BrandingEntity.defaultBusinessNameFor('acme', appName: 'Acme Wear'), 'Acme Wear');
+      // This test build is Babli's.
+      expect(BrandingEntity.defaultBusinessName, BrandingEntity.defaultBusinessNameFor('babli'));
+      expect(BrandingEntity.hasBundledLogo, isTrue);
+    });
+
+    test('the footer normalises a leading © the same way as the Super Admin preview', () {
+      String footer(String copyright) =>
+        BrandingEntity.composeFooter(copyrightText: copyright, poweredByText: '', platformName: 'ShopKit');
+      expect(footer('©2026 ShopKit'), '© 2026 ShopKit · Powered by ShopKit');
+      expect(footer('© 2026 ShopKit'), '© 2026 ShopKit · Powered by ShopKit');
+      expect(footer('2026 ShopKit'), '© 2026 ShopKit · Powered by ShopKit');
+      expect(footer('Copyright © 2026 ShopKit'), 'Copyright © 2026 ShopKit · Powered by ShopKit');
+      expect(footer('©'), 'Powered by ShopKit');
+      expect(footer(''), 'Powered by ShopKit');
+    });
+  });
+
   group('BrandingRepositoryImpl', () {
+    test('an unreadable document uses the copy last read on this device', () async {
+      var cache = _MemoryBrandingCache();
+      var db = FakeFirebaseFirestore();
+      await db.doc('Businesses/babli/Public/profile').set({'name': 'Asha Sarees', 'logoUrl': 'https://cdn.test/a.png',
+        'updatedAt': DateTime(2026, 11, 1)});
+      var online = BrandingRepositoryImpl(firestore: db, cache: cache);
+      expect((await online.getBranding()).businessName, 'Asha Sarees');
+      expect(cache.documents['profile']!.containsKey('updatedAt'), isFalse, reason: 'only plain values are kept');
+
+      var offline = BrandingRepositoryImpl(firestore: FakeFirebaseFirestore(securityRules: _denyAll), cache: cache);
+      var branding = await offline.getBranding();
+      expect(branding.businessName, 'Asha Sarees');
+      expect(branding.businessLogoUrl, 'https://cdn.test/a.png');
+      expect((await offline.getCachedBranding())!.businessName, 'Asha Sarees');
+      // Nothing read: the cache is kept as it was.
+      expect(cache.documents['profile']!['name'], 'Asha Sarees');
+    });
+
     test('reads the three documents', () async {
       var db = FakeFirebaseFirestore();
       await db.doc('PlatformSettings/branding').set({'platformName': 'ShopKit', 'copyrightText': '© 2026 ShopKit'});
@@ -95,6 +136,12 @@ void main() {
       await failing.load();
       expect(failing.state.platformName, 'Your Platform');
     });
+
+    test('starts from the copy last read on this device when the fresh read fails', () async {
+      var cubit = BrandingCubit(repository: _ThrowingBrandingRepository(cached: const BrandingEntity(businessName: 'Asha Sarees')));
+      await cubit.load();
+      expect(cubit.state.businessName, 'Asha Sarees');
+    });
   });
 
   group('theme', () {
@@ -135,7 +182,40 @@ void main() {
   });
 }
 
+class _MemoryBrandingCache implements BrandingDocumentCache {
+  Map<String, Map<String, dynamic>> documents = {};
+
+  @override
+  Future<Map<String, Map<String, dynamic>>> read() async => documents;
+
+  @override
+  Future<void> write(Map<String, Map<String, dynamic>> next) async {
+    // Like the real cache: only plain values survive.
+    documents = {
+      for (var e in next.entries)
+        e.key: {for (var f in e.value.entries) if (f.value == null || f.value is String || f.value is num || f.value is bool) f.key: f.value},
+    };
+  }
+}
+
+const _denyAll = '''
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
+''';
+
 class _ThrowingBrandingRepository extends BrandingRepository {
+  final BrandingEntity ? cached;
+  _ThrowingBrandingRepository({this.cached});
+
+  @override
+  Future<BrandingEntity ?> getCachedBranding() async => cached;
+
   @override
   Future<BrandingEntity> getBranding() async => throw StateError('offline');
   @override

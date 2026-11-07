@@ -106,6 +106,13 @@ void main() {
       await settle(tester);
       var saved = _settings().savedIntegrations.last;
       expect(saved.settings, {'extraCharge': 35.0, 'maxOrderValue': null});
+      // Above the rules' limit: explained, not saved as ₹0.
+      var count = _settings().savedIntegrations.length;
+      await tester.enterText(find.byKey(const ValueKey('cod-charge-field')), '500000');
+      await tester.tap(find.text('Save COD settings'));
+      await settle(tester);
+      expect(find.text('The COD charge can be at most ₹1,00,000.'), findsOneWidget);
+      expect(_settings().savedIntegrations, hasLength(count));
     });
 
     testWidgets('AMC: current period, Pay now and the payment history', (tester) async {
@@ -152,7 +159,8 @@ void main() {
       expect(find.byKey(const ValueKey('amc-pay-now')), findsNothing);
     });
 
-    for (var size in const [Size(320, 640), Size(390, 844), Size(1280, 800)]) {
+    // 844 x 390: a phone in landscape, where the six-destination rail must scroll.
+    for (var size in const [Size(320, 640), Size(390, 844), Size(844, 390), Size(1280, 800)]) {
       testWidgets('the shell reaches Settings at ${size.width.toInt()} dp, existing tabs keep working', (tester) async {
         await setUpFakeDependencies(admin: true);
         await pumpScreen(tester, const AdminShell(), mode: ThemeMode.light, size: size,
@@ -182,6 +190,16 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('amc-banner')));
       await settle(tester);
       expect(find.byType(AdminSettingsPage), findsOneWidget);
+      // Opens on the AMC sub-tab, also when Settings was already open on
+      // another one.
+      int section() => DefaultTabController.of(tester.element(find.byType(TabBarView))).index;
+      expect(section(), 2);
+      DefaultTabController.of(tester.element(find.byType(TabBarView))).animateTo(0);
+      await tester.tap(find.text('Orders').last);
+      await settle(tester);
+      await tester.tap(find.byKey(const ValueKey('amc-banner')));
+      await settle(tester);
+      expect(section(), 2);
     });
 
     testWidgets('no banner while the AMC is fine', (tester) async {

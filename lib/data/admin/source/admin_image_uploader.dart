@@ -33,7 +33,7 @@ class AdminImageUploader {
 
     var name = AdminStorage.storageFileName(fileName, contentType);
     if (_imageHost.isConfigured) {
-      // e.g. "Products/Images/p1/" -> "babli/Products/Images/p1"
+      // e.g. "Businesses/{bid}/Products/Images/p1/" -> "businesses/{bid}/Products/Images/p1"
       var cloudFolder = _firebase.paths.cloudinaryFolder(folder);
       return guardAdmin(
         () => _imageHost.upload(bytes: bytes, fileName: name, folder: cloudFolder),

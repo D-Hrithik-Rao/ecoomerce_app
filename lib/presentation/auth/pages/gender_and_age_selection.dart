@@ -25,23 +25,33 @@ class GenderAndAgeSelectionPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: const BasicAppbar(),
-        body: MultiBlocProvider(
-          providers: [
-            BlocProvider(create: (context) => GenderSelectionCubit()),
-            BlocProvider(create: (context) => AgeSelectionCubit()),
-            BlocProvider(create: (context) => AgesDisplayCubit()),
-            BlocProvider(create: (context) => ButtonStateCubit())
-          ],
-          child: BlocListener<ButtonStateCubit,ButtonState>(
+    return MultiBlocProvider(
+      providers: [
+        BlocProvider(create: (context) => GenderSelectionCubit()),
+        BlocProvider(create: (context) => AgeSelectionCubit()),
+        BlocProvider(create: (context) => AgesDisplayCubit()),
+        BlocProvider(create: (context) => ButtonStateCubit())
+      ],
+      // No leaving while the account is being created or the session is
+      // being resolved (the result would land on the wrong screen).
+      child: BlocBuilder<ButtonStateCubit, ButtonState>(
+        builder: (context, buttonState) {
+          var busy = buttonState is ButtonLoadingState;
+          return PopScope(
+            canPop: !busy,
+            child: Scaffold(
+      appBar: BasicAppbar(hideBack: busy),
+        body: BlocListener<ButtonStateCubit,ButtonState>(
             listener: (context, state) {
               if (state is ButtonFailureState){
                 var snackbar = SnackBar(content: Text(state.errorMessage),behavior: SnackBarBehavior.floating,);
                 ScaffoldMessenger.of(context).showSnackBar(snackbar);
               }
-              // The account is created and signed in at this point.
+              // The account is created and signed in at this point. Stay
+              // busy until the next screen opens, so Finish can't run the
+              // signup a second time.
               if (state is ButtonSuccessState) {
+                context.read<ButtonStateCubit>().hold();
                 const SessionResolver().afterSignUp(context);
               }
             },
@@ -70,7 +80,10 @@ class GenderAndAgeSelectionPage extends StatelessWidget {
               ],
             ),
           ),
-        ),
+            ),
+          );
+        },
+      ),
     );
   }
 

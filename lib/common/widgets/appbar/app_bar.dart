@@ -46,7 +46,7 @@ class BasicAppbar extends StatelessWidget implements PreferredSizeWidget {
           child: CircleIconButton(
             tooltip: 'Back',
             onPressed: (){
-              Navigator.pop(context);
+              Navigator.maybePop(context);
             },
             icon: Icon(
               Icons.arrow_back_ios_new_rounded,

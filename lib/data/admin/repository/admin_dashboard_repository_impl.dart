@@ -18,7 +18,8 @@ import '../source/admin_order_source.dart';
 
 /// Overview metrics from the live data of the business. Counts and order
 /// values use aggregate queries (`count()`, `sum()`), so no order or user is
-/// read in full; only the few recent orders and products shown on the
+/// read in full (except orders while some have no valid `status`, see
+/// [_orderSummary]); only the few recent orders and products shown on the
 /// overview are fetched. Any failed query fails the whole overview, so no
 /// number is ever made up.
 class AdminDashboardRepositoryImpl extends AdminDashboardRepository {
@@ -79,9 +80,10 @@ class AdminDashboardRepositoryImpl extends AdminDashboardRepository {
   /// Order counts per stage and the open and delivered values from
   /// aggregate queries on `Businesses/{bid}/Orders`, plus the newest orders.
   ///
-  /// Orders without a `status` (placed before checkout stamped it) count as
-  /// placed, as firestore.rules treat them: placed = all - the other stages,
-  /// and the open value = all - delivered - cancelled.
+  /// The aggregates count the stored `status`. Orders without a valid one
+  /// (placed before checkout stamped it, or with a legacy value) take their
+  /// stage from the timeline, like the Orders list: when any exist, the
+  /// overview is computed from the full list instead, so both screens agree.
   Future<DashboardOrderSummary> _orderSummary() async {
     var orders = _firebase.orders;
     Query<Map<String, dynamic>> inStage(OrderStage stage) => orders.where('status', isEqualTo: stage.value);
@@ -89,14 +91,21 @@ class AdminDashboardRepositoryImpl extends AdminDashboardRepository {
       _countAndSum(orders),
       _countAndSum(inStage(OrderStage.delivered)),
       _countAndSum(inStage(OrderStage.cancelled)),
+      _countAndSum(inStage(OrderStage.placed), withSum: false),
       _countAndSum(inStage(OrderStage.confirmed), withSum: false),
       _countAndSum(inStage(OrderStage.shipped), withSum: false),
     ]);
     var all = totals[0];
     var delivered = totals[1];
     var cancelled = totals[2];
-    var confirmed = totals[3];
-    var shipped = totals[4];
+    var placed = totals[3];
+    var confirmed = totals[4];
+    var shipped = totals[5];
+
+    var stamped = placed.count + confirmed.count + shipped.count + delivered.count + cancelled.count;
+    if (stamped != all.count) {
+      return DashboardOrderSummary.fromOrders(await _orders.fetchAll());
+    }
 
     // createdDate is the checkout's `DateTime.toString()`, which sorts by
     // time; every order has it (createdAt is missing on older orders).
@@ -106,7 +115,7 @@ class AdminDashboardRepositoryImpl extends AdminDashboardRepository {
     return DashboardOrderSummary(
       totalOrders: all.count,
       ordersByStage: {
-        OrderStage.placed: max(0, all.count - confirmed.count - shipped.count - delivered.count - cancelled.count),
+        OrderStage.placed: placed.count,
         OrderStage.confirmed: confirmed.count,
         OrderStage.shipped: shipped.count,
         OrderStage.delivered: delivered.count,

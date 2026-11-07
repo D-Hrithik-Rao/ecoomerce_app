@@ -15,12 +15,13 @@ class CheckoutQuoteCubit extends Cubit<CheckoutQuote ?> {
 
   Future<void> load(double subtotal) async {
     var repository = _repository ?? sl<CheckoutRepository>();
+    if (state != null && !isClosed) emit(null);
     CheckoutQuote quote;
     try {
       quote = await repository.getQuote(subtotal);
     } catch (_) {
-      // Same fallback as the order: default fees, the rules decide on COD.
-      quote = CheckoutQuote.fromDocuments(subtotal, codKnown: false);
+      // Unknown fees: Place Order stays disabled until a retry works.
+      quote = CheckoutQuote.fromDocuments(subtotal, storeKnown: false, codKnown: false);
     }
     if (!isClosed) emit(quote);
   }

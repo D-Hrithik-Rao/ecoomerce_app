@@ -61,7 +61,7 @@ class AboutStoreDialog extends StatelessWidget {
                 children: [
                   for (var link in links)
                     TextButton(
-                      onPressed: () => launchUrl(Uri.parse(link.$2), mode: LaunchMode.externalApplication),
+                      onPressed: () => _open(context, link.$2),
                       child: Text(link.$1),
                     ),
                 ],
@@ -74,5 +74,19 @@ class AboutStoreDialog extends StatelessWidget {
         TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Close')),
       ],
     );
+  }
+
+  /// Opens [url] in the browser; says so when that is not possible.
+  static Future<void> _open(BuildContext context, String url) async {
+    var messenger = ScaffoldMessenger.maybeOf(context);
+    var opened = false;
+    try {
+      opened = await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+    } catch (_) {
+      opened = false;
+    }
+    if (!opened) {
+      messenger?.showSnackBar(const SnackBar(content: Text('Could not open the link.'), behavior: SnackBarBehavior.floating));
+    }
   }
 }

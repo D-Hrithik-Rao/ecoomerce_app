@@ -26,7 +26,9 @@ class CheckoutRepositoryImpl extends CheckoutRepository {
       subtotal,
       storeSettings: store.data,
       cod: cod.data,
-      // A missing document is an answer (COD is off); a failed read is not.
+      // A missing document is an answer (default shipping, COD off); a
+      // failed read is not: checkout then offers a retry.
+      storeKnown: store.read,
       codKnown: cod.read,
     );
   }

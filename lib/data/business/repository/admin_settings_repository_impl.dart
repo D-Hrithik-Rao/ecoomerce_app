@@ -46,14 +46,21 @@ class AdminSettingsRepositoryImpl extends AdminSettingsRepository {
     return guardAdmin(() async {
       var problem = storeSettingsProblem(settings);
       if (problem != null) throw AdminDataException(problem);
-      await _db.doc(_paths.storeSettings).set({
+      var uid = _uid;
+      var batch = _db.batch();
+      batch.set(_db.doc(_paths.storeSettings), {
         'shippingFee': settings.shippingFee,
         'freeShippingAbove': settings.freeShippingAbove,
         'contactEmail': settings.contactEmail.trim(),
         'contactPhone': settings.contactPhone.trim(),
         'updatedAt': FieldValue.serverTimestamp(),
-        'updatedBy': _uid,
+        'updatedBy': uid,
       });
+      _audit(batch, uid, action: 'settings.store.update', target: {'type': 'settings', 'id': 'store'}, details: {
+        'shippingFee': _amount(settings.shippingFee),
+        'freeShippingAbove': _amount(settings.freeShippingAbove),
+      });
+      await batch.commit();
       return settings;
     });
   }
@@ -129,18 +136,51 @@ class AdminSettingsRepositoryImpl extends AdminSettingsRepository {
       } else {
         settings = const {};
       }
-      await _db.doc(_paths.integration(integration.providerId)).update({
+      var uid = _uid;
+      var batch = _db.batch();
+      batch.update(_db.doc(_paths.integration(integration.providerId)), {
         'enabled': integration.enabled,
         'settings': settings,
         'status': integration.status,
         'updatedAt': FieldValue.serverTimestamp(),
-        'updatedBy': _uid,
+        'updatedBy': uid,
       });
+      _audit(batch, uid, action: 'integration.update', target: {'type': 'integration', 'id': integration.providerId}, details: {
+        'enabled': integration.enabled ? 'true' : 'false',
+        if (integration.isCod) 'extraCharge': _amount(integration.cod.extraCharge),
+        if (integration.isCod) 'maxOrderValue': _amount(integration.cod.maxOrderValue),
+      });
+      await batch.commit();
       return integration.copyWith(settings: settings);
     });
   }
 
-  /// What firestore.rules would refuse in [cod], or null.
+  /// Adds the admin `AuditLog` entry of a settings change to [batch], so the
+  /// Super Admin's Activity shows who changed fees or switched COD off
+  /// (§0.1 audit entry; admin details hold short text values only).
+  void _audit(WriteBatch batch, String uid, {
+    required String action,
+    required Map<String, String> target,
+    required Map<String, String> details,
+  }) {
+    batch.set(_db.collection(_paths.auditLog).doc(), {
+      'action': action,
+      'actorUid': uid,
+      'actorRole': 'admin',
+      'businessId': _paths.businessId,
+      'target': target,
+      'details': details,
+      'createdAt': FieldValue.serverTimestamp(),
+    });
+  }
+
+  /// [value] for an audit entry: "49", "99.5", or "" for none.
+  static String _amount(double ? value) {
+    if (value == null) return '';
+    return value == value.roundToDouble() ? value.toStringAsFixed(0) : value.toString();
+  }
+
+    /// What firestore.rules would refuse in [cod], or null.
   static String ? codSettingsProblem(CodSettings cod) {
     if (!cod.extraCharge.isFinite || cod.extraCharge < 0 || cod.extraCharge > OrderFees.maxFee) {
       return 'The COD charge must be between ₹0 and ₹1,00,000.';

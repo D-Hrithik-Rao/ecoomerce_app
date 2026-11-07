@@ -1,13 +1,39 @@
+import '../../../core/tenant/business_context.dart';
+
 /// What the store app shows about the platform and the business: names,
 /// logos, contacts and the copyright line. Read from
 /// `PlatformSettings/branding`, `Businesses/{bid}/Public/profile` and
 /// `Businesses/{bid}/Settings/store`; every value falls back to [defaults]
-/// (the bundled Babli artwork and the placeholder platform texts of
-/// MULTI_BUSINESS_SPEC.md §1 R10) when a document can't be read.
+/// (the placeholder platform texts of MULTI_BUSINESS_SPEC.md §1 R10) when a
+/// document can't be read. Only the Babli build falls back to Babli's name
+/// and bundled logo: another business's app never shows them (R1, R10).
 class BrandingEntity {
   static const defaultPlatformName = 'Your Platform';
   static const defaultCopyrightText = '© 2026 Your Platform. All rights reserved.';
-  static const defaultBusinessName = 'Babli Fashions';
+
+  static const _buildBusinessId = String.fromEnvironment('BUSINESS_ID', defaultValue: BusinessContext.defaultBusinessId);
+
+  /// The build's app name (`--dart-define=APP_NAME=...`), or empty.
+  static const _buildAppName = String.fromEnvironment('APP_NAME');
+
+  static const babliName = 'Babli Fashions';
+  static const neutralName = 'This store';
+
+  /// The business name until `Public/profile` is read: the build's
+  /// APP_NAME, Babli's name in the Babli build, otherwise neutral. Same as
+  /// [defaultBusinessNameFor] for this build.
+  static const defaultBusinessName = _buildAppName != ''
+    ? _buildAppName
+    : (_buildBusinessId == BusinessContext.defaultBusinessId ? babliName : neutralName);
+
+  /// True when this build may show the bundled (Babli) logo.
+  static const hasBundledLogo = _buildBusinessId == BusinessContext.defaultBusinessId;
+
+  /// [defaultBusinessName] for a build of [businessId] with [appName].
+  static String defaultBusinessNameFor(String businessId, {String appName = ''}) {
+    if (appName.trim().isNotEmpty) return appName.trim();
+    return businessId == BusinessContext.defaultBusinessId ? babliName : neutralName;
+  }
 
   // PlatformSettings/branding
   final String platformName;
@@ -99,11 +125,29 @@ class BrandingEntity {
   }
 
   /// `© 2026 Your Platform. All rights reserved. · Powered by Your Platform`.
-  /// The © is added only when the copyright text does not start with it.
-  String get footerText {
+  String get footerText => composeFooter(
+    copyrightText: copyrightText,
+    poweredByText: poweredByText,
+    platformName: platformName,
+  );
+
+  /// The footer line, shared with the Super Admin's "Footer preview" so
+  /// both show the same text. A leading "©" (with or without a space) is
+  /// normalised to "© "; text with a "©" elsewhere is kept as typed; a
+  /// copyright of only "©" is dropped.
+  static String composeFooter({
+    required String copyrightText,
+    required String poweredByText,
+    required String platformName,
+  }) {
     var copyright = copyrightText.trim();
-    if (copyright.isNotEmpty && !copyright.startsWith('©')) copyright = '© $copyright';
-    var powered = poweredByText.isNotEmpty ? poweredByText : 'Powered by $platformName';
+    if (copyright.startsWith('©')) {
+      var rest = copyright.substring(1).trim();
+      copyright = rest.isEmpty ? '' : '© $rest';
+    } else if (copyright.isNotEmpty && !copyright.contains('©')) {
+      copyright = '© $copyright';
+    }
+    var powered = poweredByText.trim().isNotEmpty ? poweredByText.trim() : 'Powered by $platformName';
     return copyright.isEmpty ? powered : '$copyright · $powered';
   }
 

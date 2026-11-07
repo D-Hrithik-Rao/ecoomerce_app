@@ -38,6 +38,20 @@ void main() {
       expect(loaded.freeShippingAbove, 999);
     });
 
+    test('each save writes an admin AuditLog entry in the same batch', () async {
+      await repository.saveStoreSettings(const StoreSettingsEntity(shippingFee: 49.5));
+      var entry = (await db.collection('$business/AuditLog').get()).docs.single.data();
+      expect(entry.keys.toSet(), {'action', 'actorUid', 'actorRole', 'businessId', 'target', 'details', 'createdAt'});
+      expect(entry['action'], 'settings.store.update');
+      expect(entry['actorUid'], 'admin1');
+      expect(entry['actorRole'], 'admin');
+      expect(entry['businessId'], 'babli');
+      expect(entry['target'], {'type': 'settings', 'id': 'store'});
+      // Admin details: text values only (firestore.rules smallAdminAuditDetails).
+      expect(entry['details'], {'shippingFee': '49.5', 'freeShippingAbove': ''});
+      expect(entry['createdAt'], isA<Timestamp>());
+    });
+
     test('no free shipping is stored as null', () async {
       await repository.saveStoreSettings(const StoreSettingsEntity(shippingFee: 0));
       var doc = (await db.doc('$business/Settings/store').get()).data()!;
@@ -108,6 +122,11 @@ void main() {
       expect(doc['allowed'], isTrue);
       expect(doc['keysManagedBy'], 'admin');
       expect(doc['providerId'], 'cod');
+
+      var entry = (await db.collection('$business/AuditLog').get()).docs.single.data();
+      expect(entry['action'], 'integration.update');
+      expect(entry['target'], {'type': 'integration', 'id': 'cod'});
+      expect(entry['details'], {'enabled': 'true', 'extraCharge': '30', 'maxOrderValue': '4000'});
     });
 
     test('switching off mirrors the status; invalid COD settings are refused', () async {

@@ -108,7 +108,7 @@ class _AdminShellViewState extends State<_AdminShellView> {
               ),
             ),
             // AMC reminder (expiring or expired); never a lock.
-            AmcBanner(onOpen: () => context.read<AdminNavCubit>().select(AdminTab.settings)),
+            AmcBanner(onOpen: () => context.read<AdminNavCubit>().openSettings(SettingsSection.amc)),
           ],
         );
 
@@ -125,6 +125,8 @@ class _AdminShellViewState extends State<_AdminShellView> {
                   body: Row(
                     children: [
                       NavigationRail(
+                        // Six destinations need ~400 dp: phones in landscape scroll.
+                        scrollable: true,
                         extended: constraints.maxWidth >= 1200,
                         labelType: constraints.maxWidth >= 1200
                           ? NavigationRailLabelType.none

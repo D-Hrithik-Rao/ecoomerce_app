@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../../../../common/bloc/branding/branding_cubit.dart';
 import '../../../../domain/business/entities/store_settings.dart';
 import '../../widgets/admin_cards.dart';
 import '../../widgets/admin_feedback.dart';
@@ -87,6 +88,8 @@ class _StoreSettingsFormState extends State<_StoreSettingsForm> {
       contactPhone: _phone.text.trim(),
     ));
     if (!mounted) return;
+    // About shows the store contact from the app's branding: refresh it.
+    if (error == null) BrandingCubit.maybeOf(context)?.load();
     showAdminMessage(context, error ?? 'Store settings saved.', isError: error != null);
   }
 

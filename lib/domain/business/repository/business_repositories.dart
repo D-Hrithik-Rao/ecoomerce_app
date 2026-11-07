@@ -9,7 +9,13 @@ import '../entities/store_settings.dart';
 /// Platform and business branding, and the store's lock state. Never fails:
 /// unreadable documents give the defaults.
 abstract class BrandingRepository {
+  /// Fresh branding. A document that can't be read uses the copy last read
+  /// on this device, if any, then the defaults.
   Future<BrandingEntity> getBranding();
+
+  /// The branding last read on this device, or null: shown at start until
+  /// [getBranding] answers.
+  Future<BrandingEntity ?> getCachedBranding() async => null;
 
   /// True when `Public/profile` says the store is locked for everyone
   /// (`status == 'locked'`, `lockMode == 'all'`). Readable before sign-in;

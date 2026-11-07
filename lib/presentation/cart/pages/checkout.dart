@@ -9,6 +9,7 @@ import 'package:babli_fashion/domain/order/entities/checkout_quote.dart';
 import 'package:babli_fashion/domain/order/usecases/order_registration.dart';
 import 'package:babli_fashion/presentation/cart/bloc/checkout_quote_cubit.dart';
 import 'package:babli_fashion/presentation/cart/pages/order_placed.dart';
+import 'package:babli_fashion/presentation/session/session_resolver.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../common/bloc/button/button_state.dart';
@@ -52,6 +53,10 @@ class CheckOutPage extends StatelessWidget {
             if (state is ButtonFailureState) {
               var snackbar = SnackBar(content: Text(state.errorMessage), behavior: SnackBarBehavior.floating, );
               ScaffoldMessenger.of(context).showSnackBar(snackbar);
+              // Locked since the session started: show the store's page.
+              if (state.errorMessage == CheckoutQuote.storeClosed) {
+                const SessionResolver().refreshAccess(context);
+              }
             }
           },
           child: BlocBuilder<CheckoutQuoteCubit, CheckoutQuote ?>(
@@ -89,6 +94,15 @@ class CheckOutPage extends StatelessWidget {
                           if (quote?.blockedReason != null) ...[
                             _blockedMessage(context, quote!.blockedReason!),
                             const SizedBox(height: 10),
+                          ],
+                          if (quote != null && !quote.feesKnown) ...[
+                            TextButton.icon(
+                              key: const ValueKey('checkout-retry-fees'),
+                              onPressed: () => context.read<CheckoutQuoteCubit>().load(_subtotal),
+                              icon: const Icon(Icons.refresh_rounded),
+                              label: const Text('Retry'),
+                            ),
+                            const SizedBox(height: 4),
                           ],
                           _placeOrderButton(context, quote),
                         ],

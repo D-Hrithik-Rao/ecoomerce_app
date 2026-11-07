@@ -7,6 +7,9 @@ import '../order_fees.dart';
 /// with exactly these [fees], so the total shown is the total stored.
 class CheckoutQuote {
   static const notAcceptingOrders = 'This store is not accepting orders right now';
+  /// Why an order was refused while the store is locked for everyone.
+  static const storeClosed = "This store isn't taking orders right now. Please try again later.";
+  static const feesUnavailable = "Couldn't load the delivery charges. Check your connection and retry.";
 
   final double subtotal;
   final OrderFees fees;
@@ -20,21 +23,29 @@ class CheckoutQuote {
   /// Free shipping from this item subtotal; null: never.
   final double ? freeShippingAbove;
 
+  /// False when `Settings/store` or `Integrations/cod` could not be read
+  /// (offline, timeout): [fees] are placeholders then, and the COD limit
+  /// is unknown, so the order can't be placed until a retry succeeds.
+  final bool feesKnown;
+
   const CheckoutQuote({
     required this.subtotal,
     required this.fees,
     required this.codEnabled,
     this.maxOrderValue,
     this.freeShippingAbove,
+    this.feesKnown = true,
   });
 
-  /// The quote from the two documents (null: missing or unreadable).
-  /// [codKnown] false (the COD document could not be read, e.g. offline)
-  /// keeps ordering possible; firestore.rules make the final decision.
+  /// The quote from the two documents (null: missing). [storeKnown] /
+  /// [codKnown] false: that document could not be read (e.g. offline). A
+  /// missing document is an answer (default shipping, COD off); an
+  /// unreadable one is not, so the quote is not placeable ([feesKnown]).
   factory CheckoutQuote.fromDocuments(
     double subtotal, {
     Map<String, dynamic> ? storeSettings,
     Map<String, dynamic> ? cod,
+    bool storeKnown = true,
     bool codKnown = true,
   }) {
     var settings = cod?['settings'];
@@ -49,6 +60,7 @@ class CheckoutQuote {
       codEnabled: !codKnown || (cod?['allowed'] == true && cod?['enabled'] == true),
       maxOrderValue: max is num && max.isFinite && max > 0 ? max.toDouble() : null,
       freeShippingAbove: freeAbove is num && freeAbove.isFinite && freeAbove >= 0 ? freeAbove.toDouble() : null,
+      feesKnown: storeKnown && codKnown,
     );
   }
 
@@ -58,6 +70,7 @@ class CheckoutQuote {
 
   /// Why Place Order is disabled, or null when the order can be placed.
   String ? get blockedReason {
+    if (!feesKnown) return feesUnavailable;
     if (!codEnabled) return notAcceptingOrders;
     if (overCodLimit) return 'Cash on Delivery is available up to ${PriceFormat.rupees(maxOrderValue!)}';
     return null;

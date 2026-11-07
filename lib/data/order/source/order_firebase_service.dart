@@ -5,6 +5,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import '../../../core/firestore/firestore_paths.dart';
 import '../../../domain/order/entities/order_stage.dart';
 import '../../../domain/order/order_fees.dart';
+import '../../../domain/order/entities/checkout_quote.dart';
 import '../../../domain/order/order_stage_flow.dart';
 import '../models/add_to_cart_req.dart';
 import '../models/order_registration_req.dart';
@@ -118,11 +119,16 @@ class OrderFirebaseServiceImpl extends OrderFirebaseService {
       await batch.commit();
 
       return const Right('Order registered successfully');
+    } on FeesUnavailable {
+      return const Left(FeesUnavailable.message);
     } on FirebaseException catch (e) {
       // The rules refuse orders from restricted or deactivated accounts,
       // while the store is locked for everyone, and when cash on delivery is
       // not switched on.
       if (e.code == 'permission-denied') {
+        // A lock takes effect in the app at the next session resolve: say
+        // so when that is why (checkout then shows the unavailable page).
+        if (await _storeClosedForEveryone()) return const Left(CheckoutQuote.storeClosed);
         return const Left("Your order can't be placed right now. Please contact support.");
       }
       return const Left(
@@ -163,15 +169,26 @@ class OrderFirebaseServiceImpl extends OrderFirebaseService {
     };
   }
 
+  Future<bool> _storeClosedForEveryone() async {
+    try {
+      var profile = (await _db.doc(_paths.publicProfile).get().timeout(const Duration(seconds: 6))).data();
+      return profile?['status'] == 'locked' && profile?['lockMode'] == 'all';
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// The only payment method in v1.
   static const paymentMethodCod = 'cod';
 
-  /// Shipping from `Settings/store` (99 when it can't be read) and the COD
-  /// charge from `Integrations/cod` (0 when it can't be read).
+  /// Shipping from `Settings/store` (99 when it is missing) and the COD
+  /// charge from `Integrations/cod` (0 when it is missing), for a request
+  /// without the fees checkout showed. Throws [FeesUnavailable] when either
+  /// can't be read: the order is not placed with made-up fees.
   Future<OrderFees> loadFees(double subtotal) async {
     var results = await Future.wait([
-      _readOrNull(_paths.storeSettings),
-      _readOrNull(_paths.integration('cod')),
+      _readFee(_paths.storeSettings),
+      _readFee(_paths.integration('cod')),
     ]);
     return OrderFees(
       shippingFee: OrderFees.shippingFor(subtotal, results[0]),
@@ -179,12 +196,12 @@ class OrderFirebaseServiceImpl extends OrderFirebaseService {
     );
   }
 
-  Future<Map<String, dynamic> ?> _readOrNull(String path) async {
+  Future<Map<String, dynamic> ?> _readFee(String path) async {
     try {
       var doc = await _db.doc(path).get().timeout(const Duration(seconds: 10));
       return doc.data();
     } catch (_) {
-      return null;
+      throw const FeesUnavailable();
     }
   }
 
@@ -203,4 +220,10 @@ class OrderFirebaseServiceImpl extends OrderFirebaseService {
     }
   }
 
+}
+
+/// The fee documents could not be read, so the order was not placed.
+class FeesUnavailable implements Exception {
+  static const message = "Couldn't load the delivery charges. Check your connection and try again.";
+  const FeesUnavailable();
 }

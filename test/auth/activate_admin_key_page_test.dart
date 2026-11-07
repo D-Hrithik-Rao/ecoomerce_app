@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:babli_fashion/data/auth/models/admin_key_activation_req.dart';
+import 'package:babli_fashion/domain/auth/entity/admin_key.dart';
 import 'package:babli_fashion/domain/auth/entity/session_role.dart';
 import 'package:babli_fashion/domain/auth/repository/admin_key_repository.dart';
 import 'package:babli_fashion/presentation/admin/pages/admin_shell.dart';
@@ -14,20 +17,45 @@ import '../support/fake_repositories.dart';
 import '../support/test_app.dart';
 
 /// Activates by making the fake session an admin one, or fails with [error].
+/// With [bound], the first attempt asks for the email verification and
+/// Continue succeeds once [verified] is set.
 class _FakeAdminKeyRepository extends AdminKeyRepository {
   final FakeAuthRepository auth;
   String ? error;
+  bool bound = false;
+  bool verified = false;
+  bool cancelled = false;
+  int resent = 0;
+  Completer<void> ? gate;
   final List<AdminKeyActivationReq> requests = [];
 
   _FakeAdminKeyRepository(this.auth);
 
   @override
-  Future<Either<String, String>> activate(AdminKeyActivationReq request) async {
+  Future<Either<String, AdminKeyActivation>> activate(AdminKeyActivationReq request) async {
     requests.add(request);
+    if (gate != null) await gate!.future;
     if (error != null) return Left(error!);
+    if (bound && !verified) return const Right(AdminKeyActivation.verificationSent);
     auth.admin = true;
-    return const Right('Admin access activated.');
+    return const Right(AdminKeyActivation.activated);
   }
+
+  @override
+  Future<Either<String, AdminKeyActivation>> continueAfterVerification(AdminKeyActivationReq request) async {
+    if (!verified) return const Right(AdminKeyActivation.stillUnverified);
+    auth.admin = true;
+    return const Right(AdminKeyActivation.activated);
+  }
+
+  @override
+  Future<Either<String, String>> resendVerificationEmail() async {
+    resent++;
+    return const Right('Verification email sent again.');
+  }
+
+  @override
+  Future<void> cancel() async => cancelled = true;
 }
 
 Future<_FakeAdminKeyRepository> _setUp() async {
@@ -92,5 +120,60 @@ void main() {
 
     expect(find.text('This key has expired. Ask your platform provider for a new key.'), findsOneWidget);
     expect(find.byType(AdminShell), findsNothing);
+  });
+
+  test('closing the screen while a request runs drops its result (no emit after close)', () async {
+    var keys = await _setUp();
+    keys.gate = Completer<void>();
+    var cubit = ActivateAdminKeyCubit();
+    var submitting = cubit.submit(const AdminKeyActivationReq(key: 'K', name: 'N', email: 'e@x.in', password: 'p'));
+    await cubit.close();
+    keys.gate!.complete();
+    await expectLater(submitting, completes);
+  });
+
+  test('a key bound to an unverified email waits for the verification', () async {
+    var keys = await _setUp();
+    keys.bound = true;
+    var cubit = ActivateAdminKeyCubit();
+    await cubit.submit(const AdminKeyActivationReq(key: 'K', name: 'N', email: ' e@x.in ', password: 'p'));
+    expect(cubit.state.verifyEmail, 'e@x.in');
+    expect(cubit.state.role, isNull);
+
+    await cubit.continueAfterVerification();
+    expect(cubit.state.verifying, isTrue);
+    expect(cubit.state.error, contains("isn't verified yet"));
+
+    await cubit.resendVerificationEmail();
+    expect(keys.resent, 1);
+    expect(cubit.state.info, 'Verification email sent again.');
+
+    keys.verified = true;
+    await cubit.continueAfterVerification();
+    expect(cubit.state.role, SessionRole.admin);
+    expect(cubit.state.verifying, isFalse);
+  });
+
+  testWidgets('the verification step continues to the dashboard, or cancels back to the form', (tester) async {
+    var keys = await _setUp();
+    keys.bound = true;
+    await pumpScreen(tester, const ActivateAdminKeyPage(), mode: ThemeMode.light, name: 'auth/activate_admin_key_verify');
+    await _fill(tester);
+    await tester.tap(find.text('Activate'));
+    await settle(tester);
+    expect(find.byKey(const ValueKey('verify-email-step')), findsOneWidget);
+    expect(find.textContaining('ravi@babli.test'), findsWidgets);
+
+    await tester.tap(find.text('Cancel'));
+    await settle(tester);
+    expect(keys.cancelled, isTrue);
+    expect(find.text('Activate admin access'), findsOneWidget);
+
+    await tester.tap(find.text('Activate'));
+    await settle(tester);
+    keys.verified = true;
+    await tester.tap(find.text('Continue'));
+    await settle(tester);
+    expect(find.byType(AdminShell), findsOneWidget);
   });
 }

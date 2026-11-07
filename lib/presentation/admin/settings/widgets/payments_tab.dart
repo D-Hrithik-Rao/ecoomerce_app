@@ -3,6 +3,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../../core/configs/theme/theme_extensions.dart';
 import '../../../../domain/business/entities/integration.dart';
+import '../../../../domain/order/order_fees.dart';
 import '../../widgets/admin_cards.dart';
 import '../../widgets/admin_feedback.dart';
 import '../../widgets/admin_form_theme.dart';
@@ -123,12 +124,16 @@ class _CodCardState extends State<_CodCard> {
     String ? limitError;
     try {
       charge = SettingsAmounts.parse(_charge.text) ?? 0;
+      // Checked here: the saved map is re-read through CodSettings.fromMap,
+      // which turns an out-of-range charge into 0.
+      if (charge > OrderFees.maxFee) chargeError = 'The COD charge can be at most ₹1,00,000.';
     } on FormatException {
       chargeError = 'Enter an amount in rupees, or 0.';
     }
     try {
       limit = SettingsAmounts.parse(_limit.text);
       if (limit != null && limit <= 0) limitError = 'Enter more than ₹0, or leave it empty for no limit.';
+      if (limit != null && limit > 10000000) limitError = 'The COD limit can be at most ₹1,00,00,000.';
     } on FormatException {
       limitError = 'Enter an amount in rupees, or leave it empty.';
     }

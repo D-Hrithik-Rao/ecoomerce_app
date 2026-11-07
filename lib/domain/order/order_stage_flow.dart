@@ -108,7 +108,8 @@ class OrderStageFlow {
   }
 
   /// Short human-friendly order code: the first 8 characters of the order
-  /// document id, upper-cased. The Cloud Function stamps the same value.
+  /// document id, upper-cased. Checkout stamps this value as the order's
+  /// `code` (Spark mode: the client writes it, firestore.rules check it).
   static String codeFromOrderId(String ? orderId) {
     if (orderId == null || orderId.isEmpty) return 'N/A';
     return orderId.substring(0, orderId.length < 8 ? orderId.length : 8).toUpperCase();

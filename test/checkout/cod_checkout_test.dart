@@ -26,6 +26,17 @@ Map<String, dynamic> _cod({bool allowed = true, bool enabled = true, num extra =
 };
 
 /// Records the orders checkout places.
+/// The first quote fails (offline), the next ones work.
+class _FlakyCheckoutRepository extends FakeCheckoutRepository {
+  int calls = 0;
+
+  @override
+  Future<CheckoutQuote> getQuote(double subtotal) async {
+    if (calls++ == 0) throw Exception('offline');
+    return super.getQuote(subtotal);
+  }
+}
+
 class _RecordingOrderRepository extends FakeOrderRepository {
   final List<OrderRegistrationReq> placed = [];
 
@@ -72,10 +83,19 @@ void main() {
       expect(CheckoutQuote.fromDocuments(5000, cod: _cod(max: 5000)).canPlaceOrder, isTrue);
     });
 
-    test('an unreadable COD document leaves the decision to the rules', () {
-      var quote = CheckoutQuote.fromDocuments(500, codKnown: false);
-      expect(quote.canPlaceOrder, isTrue);
-      expect(quote.fees.shippingFee, OrderFees.defaultShippingFee);
+    test('an unreadable fee document blocks the order instead of using default fees', () {
+      for (var quote in [
+        CheckoutQuote.fromDocuments(500, codKnown: false, storeSettings: {'shippingFee': 0}),
+        CheckoutQuote.fromDocuments(500, storeKnown: false, cod: _cod(extra: 40)),
+      ]) {
+        expect(quote.feesKnown, isFalse);
+        expect(quote.canPlaceOrder, isFalse);
+        expect(quote.blockedReason, CheckoutQuote.feesUnavailable);
+      }
+      // Missing (read, but absent) settings still mean the default fee.
+      var missing = CheckoutQuote.fromDocuments(500, cod: _cod());
+      expect(missing.feesKnown, isTrue);
+      expect(missing.fees.shippingFee, OrderFees.defaultShippingFee);
     });
   });
 
@@ -119,6 +139,32 @@ void main() {
     var order = (await db.collection('Businesses/babli/Orders').get()).docs.single.data();
     expect(order['shippingFee'], 49);
     expect(order['codCharge'], 15);
+  });
+
+test('an order without shown fees is refused when they cannot be read', () async {
+    var db = FakeFirebaseFirestore(securityRules: '''
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
+''');
+    var service = OrderFirebaseServiceImpl(
+      firestore: db,
+      auth: MockFirebaseAuth(signedIn: true, mockUser: MockUser(uid: 'u1', email: 'u1@babli.test')),
+    );
+    var products = SampleData.cart;
+    var result = await service.orderRegistration(OrderRegistrationReq(
+      products: products,
+      createdDate: DateTime(2026, 11, 6).toString(),
+      itemCount: products.length,
+      totalPrice: 100,
+      shippingAddress: '12 MG Road',
+    ));
+    expect(result.fold((l) => l, (r) => null), FeesUnavailable.message);
   });
 
   group('screens', () {
@@ -175,6 +221,20 @@ void main() {
       await tester.tap(find.text('Place Order'));
       await settle(tester);
       expect(orders.placed, isEmpty);
+    });
+
+    testWidgets('unreadable fees disable Place Order until Retry loads them', (tester) async {
+      await setUpFakeDependencies();
+      var checkout = _FlakyCheckoutRepository();
+      sl.registerSingleton<CheckoutRepository>(checkout);
+      await pumpScreen(tester, CheckOutPage(products: cart()), mode: ThemeMode.light, name: 'checkout/fees_unavailable');
+      expect(find.text(CheckoutQuote.feesUnavailable), findsOneWidget);
+      expect(find.byKey(const ValueKey('place-order-disabled')), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('checkout-retry-fees')));
+      await settle(tester);
+      expect(find.text(CheckoutQuote.feesUnavailable), findsNothing);
+      expect(find.byKey(const ValueKey('place-order-disabled')), findsNothing);
     });
 
     testWidgets('above the COD limit Place Order is disabled with the limit', (tester) async {

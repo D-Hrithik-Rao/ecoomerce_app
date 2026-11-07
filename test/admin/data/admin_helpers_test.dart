@@ -34,7 +34,7 @@ void main() {
 
     test('Firestore errors', () {
       expect(map(firestore('permission-denied', 'Missing or insufficient permissions.')),
-        'Permission denied. This needs an admin account and the latest Firestore/Storage rules deployed.');
+        'Permission denied. The store may have been locked, or this account is no longer an admin. Reopen the app to check your access, or contact your platform provider.');
       expect(map(firestore('unavailable')), "Can't reach Firebase. Check your connection and try again.");
       expect(map(firestore('deadline-exceeded')), AdminErrorMessages.timeout);
       expect(map(firestore('not-found')), AdminErrorMessages.notFound);

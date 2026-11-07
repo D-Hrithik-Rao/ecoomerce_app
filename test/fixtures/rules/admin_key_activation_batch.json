@@ -1,0 +1,34 @@
+{
+  "_comment": "The exact client batch of a licence-key activation (MULTI_BUSINESS_SPEC.md 0.1), pinned by test/auth/admin_key_activation_test.dart. Placeholders: <uid> the signed-in uid, <keyId> the lower-case sha256 hex of <proof>, <email> the token email, <serverTimestamp> FieldValue.serverTimestamp(), <bid> the business id, <auto> an auto id. The rules emulator suite can build its batch from this file so both suites test the same payload.",
+  "proof": "BBL7K9Q2MXD4TPRA",
+  "writes": [
+    {
+      "op": "update",
+      "path": "Businesses/<bid>/AdminKeys/<keyId>",
+      "data": {"status": "used", "usedBy": "<uid>", "usedAt": "<serverTimestamp>", "proof": "BBL7K9Q2MXD4TPRA"}
+    },
+    {
+      "op": "update",
+      "path": "Businesses/<bid>/Users/<uid>",
+      "data": {"role": "admin"}
+    },
+    {
+      "op": "set",
+      "path": "Businesses/<bid>/Admins/<uid>",
+      "data": {"uid": "<uid>", "email": "<email>", "name": "Ravi Kumar", "keyId": "<keyId>", "activatedAt": "<serverTimestamp>", "status": "active"}
+    },
+    {
+      "op": "set",
+      "path": "Businesses/<bid>/AuditLog/<auto>",
+      "data": {
+        "action": "admin.activate",
+        "actorUid": "<uid>",
+        "actorRole": "admin",
+        "businessId": "<bid>",
+        "target": {"type": "admin", "id": "<uid>"},
+        "details": {"keyLast4": "TPRA", "email": "<email>"},
+        "createdAt": "<serverTimestamp>"
+      }
+    }
+  ]
+}

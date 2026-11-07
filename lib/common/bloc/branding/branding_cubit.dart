@@ -9,8 +9,9 @@ import '../../../domain/business/repository/business_repositories.dart';
 /// contacts and the copyright line (`PlatformSettings/branding`,
 /// `Businesses/{bid}/Public/profile`, `Settings/store`).
 ///
-/// Starts with [BrandingEntity.defaults] (the bundled Babli artwork and the
-/// placeholder platform texts) and keeps them when nothing can be read, so
+/// Starts with [BrandingEntity.defaults] (the placeholder texts; Babli's
+/// artwork only in the Babli build), then the copy last read on this
+/// device, and keeps the last values when nothing can be read, so
 /// offline starts and tests always have something to show. main.dart
 /// provides one cubit above the MaterialApp and loads it at startup.
 class BrandingCubit extends Cubit<BrandingEntity> {
@@ -20,10 +21,21 @@ class BrandingCubit extends Cubit<BrandingEntity> {
     : _repository = repository,
       super(BrandingEntity.defaults);
 
-  /// Loads the branding; failures keep the current values.
+  /// Loads the branding; failures keep the current values. The first load
+  /// shows the copy last read on this device at once, so an offline or slow
+  /// start does not show the placeholders first. Call again after a change
+  /// (store settings saved, "Refresh access").
   Future<void> load() async {
     var repository = _repository ?? (sl.isRegistered<BrandingRepository>() ? sl<BrandingRepository>() : null);
     if (repository == null) return;
+    if (identical(state, BrandingEntity.defaults)) {
+      try {
+        var cached = await repository.getCachedBranding();
+        if (cached != null && !isClosed && identical(state, BrandingEntity.defaults)) emit(cached);
+      } catch (_) {
+        // No cached copy.
+      }
+    }
     try {
       var branding = await repository.getBranding();
       if (!isClosed) emit(branding);

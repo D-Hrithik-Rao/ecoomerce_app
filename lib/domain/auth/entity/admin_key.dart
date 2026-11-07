@@ -40,3 +40,21 @@ class AdminKey {
     return normalised.length <= 4 ? normalised : normalised.substring(normalised.length - 4);
   }
 }
+
+/// What a licence-key activation attempt that did not fail led to.
+enum AdminKeyActivation {
+  /// The ONE activation batch committed: the account is now an admin.
+  activated,
+
+  /// The account already held the admin role; the key stays unused.
+  alreadyAdmin,
+
+  /// The key is bound to the account's email, which is not verified yet. A
+  /// verification email was sent and the account stays signed in: the user
+  /// opens the link, then taps Continue (firestore.rules require a verified
+  /// email for bound keys).
+  verificationSent,
+
+  /// Continue was tapped, but the email is still not verified.
+  stillUnverified,
+}

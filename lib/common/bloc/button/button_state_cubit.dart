@@ -9,28 +9,38 @@ class ButtonStateCubit extends Cubit<ButtonState> {
 
 
   Future<void> execute({dynamic params,required UseCase usecase }) async {
-    emit(ButtonLoadingState());
+    _emit(ButtonLoadingState());
     try {
       Either returnedData = await usecase.call(params: params);
       returnedData.fold(
         (error) {
-          emit(
+          _emit(
             ButtonFailureState(
             errorMessage: error
           )
          );
         },
         (data) {
-          emit(ButtonSuccessState(data: data));
+          _emit(ButtonSuccessState(data: data));
         }
       );
 
     } catch (e) {
-      emit(
+      _emit(
         ButtonFailureState(
           errorMessage: e.toString()
         )
       );
     }
+  }
+
+  /// Keeps the button busy after a success while the screen still works
+  /// (e.g. resolving where to go next), so it can't be tapped again.
+  void hold() => _emit(ButtonLoadingState());
+
+  /// The screen may be closed while the use case runs; its result is then
+  /// dropped instead of throwing.
+  void _emit(ButtonState next) {
+    if (!isClosed) emit(next);
   }
 }

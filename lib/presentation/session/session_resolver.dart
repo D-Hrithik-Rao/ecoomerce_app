@@ -1,3 +1,4 @@
+import 'package:babli_fashion/common/bloc/branding/branding_cubit.dart';
 import 'package:babli_fashion/common/helper/navigator/app_navigator.dart';
 import 'package:babli_fashion/domain/auth/entity/session_role.dart';
 import 'package:babli_fashion/domain/auth/usecases/is_logged_in.dart';
@@ -150,8 +151,20 @@ class SessionResolver {
     AppNavigator.pushAndRemove(context, destinationForResolution(resolution));
   }
 
-  /// After signing out (or to sign in with another account).
-  void afterSignOut(BuildContext context) {
+  /// After signing out (or to sign in with another account): sign in, or
+  /// the unavailable page while the store is locked for everyone (like the
+  /// splash).
+  Future<void> afterSignOut(BuildContext context) async {
+    var closed = await _storeClosed();
+    if (!context.mounted) return;
+    AppNavigator.pushAndRemove(context, destinationForResolution(
+      SessionResolution(closed ? SessionRole.storeUnavailable : SessionRole.signedOut, hadSession: false),
+    ));
+  }
+
+  /// The sign-in screen itself ("Sign in" on the unavailable page: an admin
+  /// then learns why their access is locked).
+  void openSignIn(BuildContext context) {
     AppNavigator.pushAndRemove(context, destinationFor(SessionRole.signedOut));
   }
 
@@ -161,17 +174,27 @@ class SessionResolver {
     AppNavigator.pushAndRemove(context, destinationFor(SessionRole.admin));
   }
 
-  /// Leaves a screen the user may not use into the store: the home screen
-  /// when signed in, otherwise sign in.
+  /// Leaves a screen the user may not use (the admin area) into the store.
+  /// Resolves the session like the splash: an admin, locked or not, gets the
+  /// shop, or the unavailable page while the store is locked for everyone;
+  /// anyone else goes wherever the session leads.
   Future<void> openStoreFront(BuildContext context) async {
-    var loggedIn = await (_isLoggedIn ?? sl<IsLoggedInUseCase>().call)();
+    var resolution = await resolve();
+    var role = resolution.role;
+    if (role == SessionRole.admin || role == SessionRole.adminLocked) {
+      role = await _storeClosed() ? SessionRole.storeUnavailable : SessionRole.customer;
+      resolution = SessionResolution(role);
+    }
     if (!context.mounted) return;
-    AppNavigator.pushAndRemove(context, destinationFor(loggedIn ? SessionRole.customer : SessionRole.signedOut));
+    _showNotice(context, resolution);
+    AppNavigator.pushAndRemove(context, destinationForResolution(resolution));
   }
 
   /// "Refresh access": checks the session again with a fresh ID token and
   /// goes wherever it now leads.
   Future<void> refreshAccess(BuildContext context) async {
+    // A lock or rename by the Super Admin also changes the branding.
+    BrandingCubit.maybeOf(context)?.load();
     var resolution = await resolve();
     if (!context.mounted) return;
     _showNotice(context, resolution);
@@ -181,7 +204,7 @@ class SessionResolver {
   /// Signs out, then goes to sign in.
   Future<void> signOut(BuildContext context) async {
     await sl<SignOutUseCase>().call();
-    if (context.mounted) afterSignOut(context);
+    if (context.mounted) await afterSignOut(context);
   }
 
   void _showNotice(BuildContext context, SessionResolution resolution) {

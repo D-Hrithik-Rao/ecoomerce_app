@@ -14,7 +14,9 @@ abstract class ProductSpreadsheetCodec {
   /// Files larger than this are refused before reading.
   static const maxFileBytes = 5 * 1024 * 1024;
 
-  static const templateFileName = 'babli-products-template.xlsx';
+  /// Neutral: every business's admins download it (no business name is
+  /// hard-coded, MULTI_BUSINESS_SPEC.md §1 R10).
+  static const templateFileName = 'products-template.xlsx';
 
   /// Reads the products of [file] (.xlsx or .csv). The content decides the
   /// format, so a CSV file saved with an .xlsx name (or the other way round)

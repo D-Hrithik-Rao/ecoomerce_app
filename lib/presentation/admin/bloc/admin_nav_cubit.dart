@@ -20,6 +20,13 @@ enum ProductQuickFilter {
   outOfStock
 }
 
+/// The sub-tabs of Settings another screen can open (e.g. the AMC banner).
+enum SettingsSection {
+  store,
+  payments,
+  amc
+}
+
 class AdminNavState {
   final AdminTab tab;
 
@@ -40,6 +47,11 @@ class AdminNavState {
   /// status), so the other sections reload the next time they are shown.
   final int dataRevision;
 
+  /// Settings sub-tab requested with [AdminNavCubit.openSettings]; a new
+  /// request increments [settingsRequest].
+  final SettingsSection ? settingsSection;
+  final int settingsRequest;
+
   const AdminNavState({
     required this.tab,
     this.ordersFilter,
@@ -47,6 +59,8 @@ class AdminNavState {
     this.productsFilter = ProductQuickFilter.all,
     this.filterRequest = 0,
     this.dataRevision = 0,
+    this.settingsSection,
+    this.settingsRequest = 0,
   });
 }
 
@@ -76,6 +90,7 @@ class AdminNavCubit extends Cubit<AdminNavState> {
       productsFilter: state.productsFilter,
       filterRequest: state.filterRequest,
       dataRevision: state.dataRevision,
+      settingsRequest: state.settingsRequest,
     ));
   }
 
@@ -89,6 +104,7 @@ class AdminNavCubit extends Cubit<AdminNavState> {
       productsFilter: state.productsFilter,
       filterRequest: state.filterRequest + 1,
       dataRevision: state.dataRevision,
+      settingsRequest: state.settingsRequest,
     ));
   }
 
@@ -100,6 +116,21 @@ class AdminNavCubit extends Cubit<AdminNavState> {
       productsFilter: filter,
       filterRequest: state.filterRequest + 1,
       dataRevision: state.dataRevision,
+      settingsRequest: state.settingsRequest,
+    ));
+  }
+
+  /// Opens Settings on [section].
+  void openSettings(SettingsSection section) {
+    emit(AdminNavState(
+      tab: AdminTab.settings,
+      ordersFilter: state.ordersFilter,
+      ordersOpenOnly: state.ordersOpenOnly,
+      productsFilter: state.productsFilter,
+      filterRequest: state.filterRequest,
+      dataRevision: state.dataRevision,
+      settingsSection: section,
+      settingsRequest: state.settingsRequest + 1,
     ));
   }
 
@@ -114,6 +145,7 @@ class AdminNavCubit extends Cubit<AdminNavState> {
       productsFilter: state.productsFilter,
       filterRequest: state.filterRequest,
       dataRevision: state.dataRevision + 1,
+      settingsRequest: state.settingsRequest,
     ));
   }
 }

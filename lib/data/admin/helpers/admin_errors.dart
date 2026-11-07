@@ -18,7 +18,9 @@ class AdminDataException implements Exception {
 
 /// User-facing messages of the admin data layer.
 class AdminErrorMessages {
-  static const permissionDenied = 'Permission denied. This needs an admin account and the latest Firestore/Storage rules deployed.';
+  /// Also what an open admin session sees once the Super Admin locks the
+  /// business (locks take effect at the next session resolve).
+  static const permissionDenied = 'Permission denied. The store may have been locked, or this account is no longer an admin. Reopen the app to check your access, or contact your platform provider.';
   static const unavailable = "Can't reach Firebase. Check your connection and try again.";
   static const timeout = 'Firebase took too long to respond. Check your connection and try again.';
   static const noResponse = "Firebase didn't respond in time. If you're offline, a change you made is kept on this device and sent when you're back online. Refresh to check.";
