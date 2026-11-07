@@ -53,7 +53,7 @@ File references are relative to the project root.
 - **Nothing on the backend has been deployed.** Rules, functions and the first admin were never deployed or created.
 - **Tests:** 495 Flutter, 304 rules, 105 functions and 106 tool tests passed at the last recorded run.
 
-> **Urgent, whatever you decide about this project:** the live database was left in open test mode, with an expiry around early November 2026, which is now. Deploy the current `firestore.rules` and `storage.rules` first (IMPLEMENTATION_REPORT.md §7 and §9).
+> **Urgent, whatever you decide about this project:** the live database was left in open test mode, with an expiry around early November 2026, which is now. **Update 2026-11-07:** v1 is built in free-plan (Spark) mode (`MULTI_BUSINESS_SPEC.md` §0 overrides this plan where they differ: no Cloud Functions, no Storage, no custom claims). Go live with the ordered owner runbook in [IMPLEMENTATION_REPORT.md](IMPLEMENTATION_REPORT.md#multi-business-v1--owner-setup-runbook): it deploys `firestore.rules` **with** `firestore.indexes.json`; `storage.rules` only after a Blaze upgrade. The old §7 and §9 there are superseded.
 
 ---
 

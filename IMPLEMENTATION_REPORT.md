@@ -1,11 +1,333 @@
-# Implementation Report — Light Theme, Secure Admin Dashboard, SKU Codes + Bulk Upload
+# Implementation Report — Babli Fashions and the multi-business platform
 
-Project: **Babli Fashions** (`babli_fashion`) · Flutter 3.44.9 / Dart 3.12 · Firebase project **hrecom-cf66a**
-Companion documents: [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) (findings and design), [tool/admin/README.md](tool/admin/README.md) (first admin, step by step), [functions/README.md](functions/README.md) (Cloud Functions), comments at the top of [firestore.rules](firestore.rules) and [storage.rules](storage.rules).
+Project: **Babli Fashions** (`babli_fashion`) · Flutter 3.44.9 / Dart 3.12 · Firebase project **hrecom-cf66a** (free Spark plan)
+Companion documents: [MULTI_BUSINESS_PLATFORM_PLAN.md](MULTI_BUSINESS_PLATFORM_PLAN.md) (requirements R1–R10), [MULTI_BUSINESS_SPEC.md](MULTI_BUSINESS_SPEC.md) (§0: free-plan mode, the contract), [tool/admin/README.md](tool/admin/README.md) (Super Admin, tenants), [tool/migrate_tenant/README.md](tool/migrate_tenant/README.md) (Babli migration), [tool/build_business/README.md](tool/build_business/README.md) (per-business builds, Play Store), [functions/README.md](functions/README.md) (Cloud Functions, kept for a later Blaze upgrade), the comments at the top of [firestore.rules](firestore.rules) and [storage.rules](storage.rules).
 
-> **Nothing has been deployed and no admin account has been created.** The code is ready, but the new security rules, the Cloud Functions and the first admin need the manual steps in [section 7](#7-create-the-first-admin-account) and [section 9](#9-remaining-manual-setup-and-blockers). **Deploy the Firestore rules soon.** The live database appears to run on test-mode rules: anyone with the app's public API key can read and write everything, and test-mode rules usually expire about 30 days after creation (around early November 2026). After that, every Firestore call in the app fails.
+> **Status 2026-11-07: the multi-business platform v1 is built (branch `feature/multi-business-v1`) and NOT deployed.** The live database **hrecom-cf66a** still runs on **test-mode rules: anyone with the app's public API key can read and write everything.** Follow the [owner setup runbook](#multi-business-v1--owner-setup-runbook) below to go live.
 >
-> **Update 2026-10-21:** products now have a required **SKU code**, and admins can **bulk upload products from Excel or CSV**; see [section 10](#10-sku-codes-and-bulk-product-upload-added-2026-10-21). This update changes `firestore.rules` again, so deploy the current file with this app version (an earlier copy of these rules would refuse the new `sku` field).
+> **Sections 1–13 further down describe the earlier single-store work (2026-10-20 to 2026-10-25).** Their feature descriptions still hold, but every instruction about **who is an admin, creating the first admin (`set-admin.js`), deploying rules or Storage, and Cloud Functions is superseded** by the runbook. Those sections are marked.
+
+---
+
+## Multi-business v1 — owner setup runbook
+
+**What you are setting up**
+- **One Firebase project** (`hrecom-cf66a`) on the **free Spark plan**. No Cloud Functions, no Firebase Storage: the Firestore rules do all the enforcing, and images go to Cloudinary. `functions/` is kept for a later Blaze upgrade (step 16).
+- **Babli Fashions is business #1** (`babli`). It keeps the project's main sign-in pool (`tenantId ''`), so its shoppers keep their logins and passwords.
+- **Up to 2 more businesses**, each with its own Identity Platform **tenant** (separate shopper accounts, R7). Spark allows 2 tenants, so 3 businesses in total until Blaze.
+- **One Super Admin app** (`lib/main_super_admin.dart`, web and Android). It creates businesses, licence keys, AMC periods and receipts, branding and which payment/shipping options a business may use.
+- **One store app per business**, built from the same code with `tool/build_business`.
+- **Admins come only from licence keys** (or, once, from the Babli migration's `--admin-email`). `set-admin.js`, the `admin` custom claim and the root `Users.role` are ignored by v1: do not use them.
+
+**Three things go live together:** the Firestore rules, the new Babli store app and the Super Admin app.
+- The new rules make the old root collections read-only (legacy admins only), so **the old Babli app stops working the moment the rules are deployed**.
+- The new apps need the new rules and the migrated data.
+- So do steps 1–7 at your own pace (nothing changes for shoppers), then steps 8–12 in one sitting.
+
+**Rules used below**
+- Every command is for **PowerShell** on Windows. Commands run from the project folder unless a `cd` says otherwise.
+- `superadmin@example.com` = a **new, dedicated** email for the Super Admin. `babli-admin@example.com` = the Babli admin's account. **They must be different accounts**: a Super Admin account can never be a Babli admin or shopper (the tools and rules refuse it).
+- Never run a bare `firebase deploy`: it would also try to deploy Cloud Functions (needs Blaze) and Storage (no bucket on Spark). Always use `--only`.
+- Run `--dry-run` (or the migration's default dry run) first, read the output, then run for real.
+
+### Step 1. Install the prerequisites (once)
+
+| Tool | Version | Check | Needed for |
+|---|---|---|---|
+| Node.js | **22 or newer** (24 LTS recommended; this PC has 24.20.0) | `node --version` | the tools, the Firebase CLI |
+| Firebase CLI | **firebase-tools 13.35.1** (pinned in `tool/admin/package.json` and `firebase_tests/package.json`), run with `npx` so no global install is needed | `npx.cmd --yes firebase-tools@13.35.1 --version` | deploying rules, indexes and Hosting |
+| Java | **17** (this PC has 17.0.19) | `java -version` | only for the local emulator tests (firebase-tools 13.x runs on Java 11+) |
+| Flutter | **3.44.9** stable | `flutter --version` | building the apps |
+| Git | any | `git --version` | getting the right code |
+
+- Install Node from https://nodejs.org (LTS), Flutter from https://docs.flutter.dev/get-started/install/windows, and a JDK 17 (e.g. Eclipse Temurin 17). Open a **new** PowerShell window after installing.
+- In PowerShell, use `npm.cmd` / `npx.cmd`: plain `npm` / `npx` may fail with "running scripts is disabled".
+- A Google account that is **Owner** of the Firebase project `hrecom-cf66a`.
+
+Log the Firebase CLI in once (opens a browser):
+
+```powershell
+npx.cmd --yes firebase-tools@13.35.1 login
+```
+
+### Step 2. Get the right code
+
+```powershell
+cd D:\Ecommerce-App-With-Flutter-main\Ecommerce-App-With-Flutter-main
+git checkout feature/multi-business-v1
+git status            # should list no changed files you did not expect
+git log --oneline -1  # the commit you deploy; write it down for the rollback (step 17)
+flutter pub get
+```
+
+### Step 3. Service-account key, kept OUTSIDE the repository
+
+The tools use the Firebase Admin SDK with a service-account key. Anyone with this file can read and change all data and all accounts.
+
+1. Firebase console > `hrecom-cf66a` > **Project settings** (gear) > **Service accounts** > **Generate new private key** > **Generate key**.
+2. Move it to a private folder **outside `D:\`** (on this PC `D:\` itself is a git repository, so a key anywhere on `D:\` could be committed by mistake):
+
+   ```powershell
+   New-Item -ItemType Directory -Force "$env:USERPROFILE\.secrets" | Out-Null
+   Move-Item "$env:USERPROFILE\Downloads\hrecom-cf66a-firebase-adminsdk-*.json" "$env:USERPROFILE\.secrets\"
+   ```
+
+3. In **every** PowerShell window where you run a tool (the setting lasts only for that window; do not use `setx`):
+
+   ```powershell
+   $env:GOOGLE_APPLICATION_CREDENTIALS = "$env:USERPROFILE\.secrets\hrecom-cf66a-firebase-adminsdk-XXXX-XXXXXXXXXX.json"   # press Tab to complete the real name
+   Get-ChildItem Env:*EMULATOR*    # must print nothing, otherwise: Remove-Item Env:FIREBASE_AUTH_EMULATOR_HOST, Env:FIRESTORE_EMULATOR_HOST
+   ```
+
+4. Install the tools once (the migration tool reuses this installation):
+
+   ```powershell
+   cd D:\Ecommerce-App-With-Flutter-main\Ecommerce-App-With-Flutter-main\tool\admin
+   npm.cmd install --omit=dev
+   node admin.js --help
+   ```
+
+Delete the key when you are done (step 12). Details and troubleshooting: [tool/admin/README.md](tool/admin/README.md), steps 2–4 and 7.
+
+### Step 4. Back up the live data
+
+Managed Firestore exports (`gcloud firestore export`) need billing (Blaze), so on Spark the backup is the migration tool's **dry run**: it reads everything, writes a JSON backup of every legacy collection and changes nothing.
+
+```powershell
+cd D:\Ecommerce-App-With-Flutter-main\Ecommerce-App-With-Flutter-main\tool\migrate_tenant
+node migrate.js --project hrecom-cf66a
+```
+
+- It prints the backup folder, `<your home>\babli-migration-backups\hrecom-cf66a-<runId>\`: `Categories.json`, `Products.json`, `Banners.json`, `OrderAudits.json`, `AdminAuditLog.json`, `Users.json`, `Users_Cart.json`, `Users_Favorites.json`, `Users_Orders.json`, `manifest.json`. Copy that folder somewhere safe (not into the project, not onto `D:\`).
+- Not in that backup: `Ages` (not migrated; it stays at the root) and any unknown root collections (the run lists them as warnings). Note their contents from the Firebase console if they matter.
+- Optional, the sign-in accounts (this file contains password hashes: keep it with the key, outside `D:\`):
+
+  ```powershell
+  npx.cmd --yes firebase-tools@13.35.1 auth:export "$env:USERPROFILE\.secrets\hrecom-cf66a-auth-$(Get-Date -Format yyyyMMdd).json" --format=json --project hrecom-cf66a
+  ```
+
+### Step 5. Make the Super Admin
+
+1. Firebase console > **Authentication** > **Users** > **Add user**, at project level (not inside a tenant), with the dedicated email `superadmin@example.com` and a strong password. (Email/Password must be enabled under Authentication > Sign-in method; Babli already uses it.)
+2. Preview, then grant:
+
+   ```powershell
+   cd D:\Ecommerce-App-With-Flutter-main\Ecommerce-App-With-Flutter-main\tool\admin
+   node admin.js super-admin grant superadmin@example.com --project hrecom-cf66a --dry-run
+   node admin.js super-admin grant superadmin@example.com --project hrecom-cf66a
+   node admin.js super-admin list --project hrecom-cf66a
+   ```
+
+   - Exit 5: the account does not exist. Exit 6: it is disabled, or it is a Babli admin/shopper (use another email; `--force` only accepts losing a *shopper* profile, never an admin).
+   - Grant a second Super Admin the same way if you want a spare: `super-admin revoke` refuses to remove the last one.
+
+### Step 6. Register the Android app ids and refresh `google-services.json`
+
+The Android build **fails** when `android/app/google-services.json` has no entry for the app id. Babli's id `com.hr.com` is registered already.
+
+1. Firebase console > **Project settings** > **Your apps** > **Add app** > **Android**: register `com.hr.com.superadmin` (the Super Admin app). Later, the same for each new business's `androidApplicationId` (step 13). Free on Spark.
+2. Download the new `google-services.json` (it lists every registered app) and replace `android\app\google-services.json`.
+3. Only for Google sign-in or App Check: add the SHA-1/SHA-256 of the signing key to that app.
+
+The web build uses the existing web config in `lib/firebase_options.dart` (already `hrecom-cf66a`). The iOS/macOS/Windows entries there still point at the old tutorial project `ecommerce-0101`: v1 is Android + web only.
+
+### Step 7. Build the apps (nothing is published yet)
+
+```powershell
+cd D:\Ecommerce-App-With-Flutter-main\Ecommerce-App-With-Flutter-main
+# Babli store app: build/outputs/babli-release.apk
+node tool/build_business/build.mjs babli --run
+# Super Admin app, Android: build/outputs/superadmin-release.apk (it also builds web into build/web)
+node tool/build_business/build.mjs superadmin --run
+# Super Admin app, web, into the folder firebase.json serves (step 11)
+flutter build web --release -t lib/main_super_admin.dart -o "$PWD\build\web_super_admin"
+```
+
+- Without `--run`, `build.mjs` only prints the commands. Add `--aab` for a Play Store bundle (`build/outputs/<id>-release.aab`); bump `version:` in `pubspec.yaml` before every Play upload.
+- `build.mjs` warns when `android/key.properties` is missing: release builds are then signed with the **debug key** of this PC. That is fine for direct installs. For Google Play, set up an upload key first ([tool/build_business/README.md](tool/build_business/README.md), "Publishing on Google Play").
+- **Updating installed phones:** an APK installs over the old Babli app only if it has the same app id (`com.hr.com`) **and** the same signing key. Build the Babli APK on the PC (debug key) that built the old one, or shoppers must uninstall the old app first.
+- `-o` must be an absolute path (`$PWD\...` does that). The web build is served from `build/web_super_admin`, separate from `build/web`, so a store-app web build can never be published as the Super Admin app by mistake.
+
+### Step 8. Go-live, part 1: migrate Babli (dry run, review, apply)
+
+From here on, finish steps 8–12 in one sitting.
+
+```powershell
+cd D:\Ecommerce-App-With-Flutter-main\Ecommerce-App-With-Flutter-main\tool\migrate_tenant
+node migrate.js --project hrecom-cf66a --admin-email babli-admin@example.com
+```
+
+**Review the dry run before applying:**
+- Source counts look right (products, categories, users, orders).
+- **Admins:** the account(s) that will be Babli admins. Legacy admins (claim **and** role) are carried over automatically; `--admin-email` adds one (the account must already be registered at project level and must not be a Super Admin). Warnings `legacyRoleOnly` / `legacyClaimOnly` mean "not made an admin".
+- Order-id clash renames (`{oid}_{uid}`), unknown root collections, and "Targets that differ" (should be empty on the first run).
+
+Then migrate for real:
+
+```powershell
+node migrate.js --project hrecom-cf66a --admin-email babli-admin@example.com --apply
+```
+
+- It ends with a verification and writes `MigrationRuns/{runId}` with status `success`. **Exit 1 = mismatch: run the same command again** to fill the gaps.
+- It never deletes the old data. Re-running is safe (identical documents are skipped, roles are never changed by a re-run).
+- Babli stays on the project pool: no tenant and no Identity Platform are needed for Babli.
+
+### Step 9. Go-live, part 2: deploy the Firestore rules and indexes (closes test mode)
+
+```powershell
+cd D:\Ecommerce-App-With-Flutter-main\Ecommerce-App-With-Flutter-main
+npx.cmd --yes firebase-tools@13.35.1 deploy --only firestore:rules,firestore:indexes --project hrecom-cf66a
+```
+
+- This replaces the whole ruleset, test mode included. If the CLI asks whether to delete indexes that are in the console but not in `firestore.indexes.json`, answer **No**.
+- **Check:** Firebase console > Firestore Database > **Rules** shows the header comment `Multi-business platform (v1, free Spark plan) - Cloud Firestore security rules`, and no test-mode `allow read, write: if request.time < ...` block is left. Firestore Database > **Indexes**: wait until every index shows *Enabled* (a few minutes). Until then the shopper order list and the dashboards can fail with "requires an index".
+- **Check that the database is closed:** open `https://firestore.googleapis.com/v1/projects/hrecom-cf66a/databases/(default)/documents/Users` in a browser. It must answer `403` / `PERMISSION_DENIED`.
+- **Storage rules: skip on Spark.** `storage.rules` is for later, only if Firebase Storage is enabled (Blaze, step 16): `npx.cmd --yes firebase-tools@13.35.1 deploy --only storage --project hrecom-cf66a`.
+
+### Step 10. Go-live, part 3: copy late changes
+
+Shoppers using the old app between step 8 and step 9 may have written new orders or carts. Run the migration once more (no `--admin-email` needed):
+
+```powershell
+cd D:\Ecommerce-App-With-Flutter-main\Ecommerce-App-With-Flutter-main\tool\migrate_tenant
+node migrate.js --project hrecom-cf66a --apply
+```
+
+Most lines show "unchanged". New source documents are copied; documents already changed in the new app are kept and listed.
+
+### Step 11. Go-live, part 4: publish the Super Admin web app (Firebase Hosting, free on Spark)
+
+`firebase.json` has a `hosting` target: it serves `build/web_super_admin` (built in step 7) with a single-page rewrite to `/index.html`.
+
+```powershell
+cd D:\Ecommerce-App-With-Flutter-main\Ecommerce-App-With-Flutter-main
+flutter build web --release -t lib/main_super_admin.dart -o "$PWD\build\web_super_admin"   # again if the code changed since step 7
+npx.cmd --yes firebase-tools@13.35.1 deploy --only hosting --project hrecom-cf66a
+```
+
+- The app is then at **https://hrecom-cf66a.web.app** (and `https://hrecom-cf66a.firebaseapp.com`). Both domains are on the Authentication > Settings > **Authorized domains** list by default; `localhost` is too.
+- If you add a custom domain (Hosting > Add custom domain), also add it under **Authentication > Settings > Authorized domains**.
+- If the deploy says the project has no Hosting site: Firebase console > **Hosting** > **Get started**, click through (no need to run the commands it shows), then deploy again.
+- After a new deploy, reload the page with Ctrl+F5 (the browser caches the Flutter app).
+- Or skip Hosting and use the Super Admin APK (`build/outputs/superadmin-release.apk`).
+
+### Step 12. Go-live, part 5: first sign-in, Babli settings, hand out the app, delete the key
+
+1. **Super Admin app** (web or APK) > sign in with `superadmin@example.com`.
+2. **Settings** (the *Platform settings* page, R10):
+   - **Branding:** Platform name, Logo URL (https), Copyright text, Support email/phone, Terms and Privacy policy URLs > **Save branding**. Until then the stores show the placeholder "Your Platform".
+   - **Defaults:** Reminder days before AMC expiry (e.g. `30, 15, 7, 1, 0`), Repeat reminders every (days) after expiry, Licence keys expire after (days), Default shipping fee for new businesses > **Save defaults**.
+3. **Businesses** > **Babli Fashions**:
+   - **Profile & branding:** contact person, email (shown to shoppers as the support email), phone (for WhatsApp reminders), address, GSTIN, Logo URL (upload to Cloudinary, folder `businesses/babli/`, paste the https link), Primary color > **Save profile**.
+   - **Shipping & payments:** Cash on Delivery is already allowed and on (the migration set it); check the shipping fee (₹99).
+   - **AMC:** create Babli's first period (step 14).
+   - **Admins & keys:** the migrated admin is listed. If there is none, generate a key (step 13.4).
+4. **Hand out the new Babli app** (`build/outputs/babli-release.apk`, or the Play Store release). Shoppers sign in with their old email and password.
+5. **Smoke test** on a phone with the new Babli app: sign in as a shopper > browse > add to bag > checkout (Cash on Delivery) > My Orders shows the order. Sign in as `babli-admin@example.com` > the admin dashboard opens > the order is there > move it to *Confirmed*. Admin > Settings > **Store**, **Payments & Shipping**, **AMC** tabs load.
+6. **Ages:** if the signup age list is empty, add documents with a `value` string (`18-24`, `25-34`, `35-44`, `45+`) to the root `Ages` collection in the Firestore console.
+7. **Delete the key:** `Remove-Item "$env:USERPROFILE\.secrets\hrecom-cf66a-firebase-adminsdk-*.json"; Remove-Item Env:GOOGLE_APPLICATION_CREDENTIALS`, then delete the key in Google Cloud (IAM & Admin > Service accounts > `firebase-adminsdk-...` > **Keys** > trash icon). Generate a new one next time you need a tool.
+
+### Step 13. Onboard a new business (walkthrough: `acme`)
+
+Do this when you sign a client. At most 2 businesses besides Babli on Spark.
+
+**13.1 Enable Identity Platform with tenants (once, before the first tenant)**
+1. Firebase console > **Authentication** > **Settings**: upgrade to *Firebase Authentication with Identity Platform* (stays on the free tier; treat the upgrade as permanent). Spark limits the daily active users of upgraded projects: check https://firebase.google.com/pricing.
+2. Google Cloud console (project `hrecom-cf66a`) > **Identity Platform** > **Settings** > **Security** > turn on **Allow tenants** > Save.
+
+**13.2 Create the tenant** (preferred: the tool, which also enables Email/Password and writes the `Tenants/{tenantId}` mapping):
+
+```powershell
+cd D:\Ecommerce-App-With-Flutter-main\Ecommerce-App-With-Flutter-main\tool\admin
+$env:GOOGLE_APPLICATION_CREDENTIALS = "$env:USERPROFILE\.secrets\<a new key>.json"
+node admin.js tenant create acme --project hrecom-cf66a --dry-run
+node admin.js tenant create acme --project hrecom-cf66a
+node admin.js tenant list --project hrecom-cf66a
+```
+
+It prints the new tenant id (e.g. `acme-x1y2z`); write it down. If Google refuses, the tool says why (Identity Platform or tenants not enabled, the 2-tenant limit, billing).
+
+*Or in the Google Cloud console:* Identity Platform > **Tenants** > **Add tenant** (name e.g. `acme`) > Save. Then **you must enable Email/Password inside the tenant**: select the tenant > **Providers** > **Add a provider** > **Email / Password** > enable (password required) > Save. Without it, the admin's key activation and every shopper sign-up fail with Firebase's `auth/operation-not-allowed`, which the app may show only as a generic error ("Activation failed. Please try again."). `node admin.js tenant list` shows `EMAIL/PASSWORD disabled` and a warning for such a tenant, and a warning for a tenant that no business is mapped to yet. You do not write `Tenants/{tenantId}` yourself: the Super Admin app writes it (once, never changed afterwards) when you save the business with that tenant id (13.3).
+
+**13.3 Create the business** in the Super Admin app: **Businesses** > **Create business** > Business id `acme` (lower-case; cannot be changed later), name, contact, address, logo URL, primary color, **Tenant id** = the id from 13.2, Android application id (e.g. `com.yourplatform.acme`), shipping fee > **Create business**.
+- Then **Shipping & payments** > allow **Cash on Delivery** (new businesses start with it not allowed and off). The business admin switches it on later.
+
+**13.4 Licence key for the admin:** business > **Admins & keys** > **Generate key** > optional label and **Only for this email** (recommended: the admin must then verify that email before activating) > the key is **shown only once**: **Share by email** / **Share on WhatsApp**, then **Done, I saved it**. Each admin gets their own key; all admins have equal access.
+
+**13.5 Build the store app:**
+1. Create `businesses\acme.json` (copy `businesses\babli.json`): `businessId` `acme`, `tenantId` from 13.2, `appName`, `androidApplicationId` (unique; can never change after publishing).
+2. Register the app id in Firebase and replace `google-services.json` (step 6).
+3. Optional launcher icons and splash: `businesses\acme\res\mipmap-*\ic_launcher.png` ([tool/build_business/README.md](tool/build_business/README.md)).
+4. Build: `node tool/build_business/build.mjs acme --run` (APK) or `node tool/build_business/build.mjs acme --aab --run` (Play Store).
+5. Optional web store (not covered by `build.mjs`, not tested, and the single Hosting target is the Super Admin app; a second Hosting site would be needed): `flutter build web --release --dart-define=BUSINESS_ID=acme --dart-define=TENANT_ID=<tenant id> "--dart-define=APP_NAME=Acme Fashion" -o "$PWD\build\web_acme"`.
+
+**13.6 The admin activates:** they install the acme app > sign-in screen > **Admin? Activate with key** > enter the key, name, email and password > (a bound key: open the verification email first) > the admin dashboard opens. Then, in the store app, **Admin > Settings**: **Store** (contact, shipping), **Payments & Shipping** (switch Cash on Delivery on; until then shoppers cannot order).
+
+**13.7 AMC and branding:** create the first AMC period (step 14) and check **Profile & branding** > Store preview.
+
+### Step 14. AMC: first period and daily handling (R4)
+
+**First period:** business > **AMC** > **New period**: Start date, End date (last day covered), Amount (₹), notes > Save.
+- Optional online payment: create a payment link in your Razorpay dashboard (Payment Links) for the outstanding amount > **Add payment link** > paste `https://rzp.io/...`. The business admin sees **Pay now** in Admin > Settings > AMC.
+- When money arrives (bank transfer, cheque, cash or the Razorpay link): **Record payment** > Amount received, Mode, Reference (UTR, cheque no.), Date received. A receipt number `AMC/<financial year>/NNNN` is assigned automatically.
+
+**Daily (5 minutes):** Super Admin app > **Dashboard**.
+- **AMC expiring soon**, **AMC expired**, **AMC payment due**: open each business > AMC > **Send reminder by email** / **Send reminder on WhatsApp** (opens your mail or WhatsApp with the text filled in; nothing is sent automatically, nothing locks automatically).
+- Payments received: **Record payment**. Next year: **Renew** creates the next period.
+- Not paid and you decide to act: business > **Profile & branding** > **Lock** > mode **Admin panel only** (admins cannot change anything; the store keeps selling) or **Admin panel and store** (shoppers see "Store temporarily unavailable") > Reason (required). **Unlock** when settled.
+
+**Other routine jobs**
+- Remove an admin: **Admins & keys** > **Remove** (immediate). Revoke an unused key: **Revoke**.
+- Activity: business > **Activity** tab, or the **Activity** page for everything.
+- Now and then: `node admin.js tenant list --project hrecom-cf66a` (warnings for tenants without Email/Password or without a business) and `node admin.js super-admin list --project hrecom-cf66a`.
+
+### Step 15. Delete the old root data (at least 30 days after go-live)
+
+When the new apps have run without problems for a month:
+
+```powershell
+cd D:\Ecommerce-App-With-Flutter-main\Ecommerce-App-With-Flutter-main\tool\migrate_tenant
+node migrate.js purge-legacy --project hrecom-cf66a           # shows what would be deleted
+node migrate.js purge-legacy --project hrecom-cf66a --apply   # deletes (writes a fresh backup first)
+```
+
+It refuses unless a successful migration is at least `--min-age-days` (default 30) old and every legacy document has its copy. After this, rollback to the old app (step 17) is no longer possible.
+
+### Step 16. Upgrading to Blaze later (only when a client needs it)
+
+Blaze is pay-as-you-go; set a budget alert first (Google Cloud console > Billing > Budgets & alerts). Then: Firebase console > **Usage and billing** > **Modify plan** > Blaze. What it unlocks:
+- **Cloud Functions** (disable/delete shopper sign-in accounts, the server price check): follow [functions/README.md](functions/README.md) ("After a Blaze upgrade", region check), deploy with `npx.cmd --yes firebase-tools@14.27.0 deploy --only functions --project hrecom-cf66a` (the version `functions/package.json` pins: 13.x can not load these firebase-functions 7 functions), then rebuild every app with `--dart-define=FUNCTIONS_ENABLED=true`. `build.mjs` has no option for this define: print the commands without `--run` and add it by hand.
+- **Firebase Storage:** enable it, then deploy `storage.rules` (step 9). Images keep working on Cloudinary either way.
+- **More than 2 tenants**, managed Firestore exports/backups (`gcloud firestore export`, scheduled backups).
+
+### Step 17. Rollback
+
+- **Before step 9 nothing has changed for shoppers.** Steps 4–8 only add documents (`Businesses/babli`, `PlatformAdmins`, `MigrationRuns`, ...) next to the old data, which the migration never changes.
+- **Rules (back to the single-store rules the old app works with):** deploy `firestore.rules` from the initial commit `5e98a27` (the old app's rules; the database was never on them, it was on test mode):
+
+  ```powershell
+  cd D:\Ecommerce-App-With-Flutter-main\Ecommerce-App-With-Flutter-main
+  git worktree add "$env:TEMP\babli-v0" 5e98a27
+  cd "$env:TEMP\babli-v0"
+  npx.cmd --yes firebase-tools@13.35.1 deploy --only firestore:rules --project hrecom-cf66a
+  cd D:\Ecommerce-App-With-Flutter-main\Ecommerce-App-With-Flutter-main
+  git worktree remove "$env:TEMP\babli-v0"
+  ```
+
+  The extra indexes can stay. Under those rules an admin needs the claim **and** root `Users.role` (`node tool\admin\set-admin.js ... --legacy`). Going back to test mode (open to everyone) is not a rollback option.
+- **Apps:** reinstall the old Babli APK (`Babli Fashions.apk` in the project folder, not in git). Orders placed in the new app after go-live are under `Businesses/babli/Orders` and are not visible to the old app.
+- **Super Admin web app:** Firebase console > Hosting > release history > **Rollback**, or stop it with `npx.cmd --yes firebase-tools@13.35.1 hosting:disable --project hrecom-cf66a`.
+- **Super Admin:** `node admin.js super-admin revoke <email> --project hrecom-cf66a` (never the last active one).
+- **A tenant:** Google Cloud console > Identity Platform > Tenants > delete. **This deletes its shopper accounts.**
+- **Do not run `purge-legacy`** (step 15) until you are sure you will not roll back.
+
+### Before you publish the repository
+
+`Babli Fashions.apk` is no longer tracked, but it is still in the git history (commit `5e98a27`, 53 MB). Purge it before pushing the repository anywhere public, e.g. with git-filter-repo (`pip install git-filter-repo`, then `git filter-repo --invert-paths --path "Babli Fashions.apk"` in a fresh clone; this rewrites history). Never commit service-account keys, `android/key.properties`, keystores or the migration backups.
+
+---
+
+# Earlier single-store work (2026-10-20 to 2026-10-25)
 
 ---
 
@@ -44,6 +366,8 @@ Every signed-in user got the same customer experience, and the only access contr
   - The status-bar icons are dark.
 
 ## 3. Admin modules implemented
+
+> **Partly superseded (multi-business v1):** admins are no longer recognised by the `admin` claim. An admin is `Businesses/{bid}/Users/{uid}.role == 'admin'`, activated with a licence key ([runbook](#multi-business-v1--owner-setup-runbook), step 13). Orders now live in `Businesses/{bid}/Orders`, and grant/revoke admin from the Users screen is gone. The modules themselves are unchanged.
 
 **Access**
 - Admins sign in through the **existing** login screen and are routed by role: a verified admin opens the **admin dashboard**, a customer opens the store home.
@@ -94,6 +418,8 @@ Every screen has loading, empty and error states (with retry), success messages 
 - `test/**`: theme, domain, admin data-layer and screen-rendering tests
 
 ## 5. Firebase changes (rules, Storage, functions, indexes, configuration)
+
+> **Superseded (multi-business v1):** the admin definition, the rules, the indexes and the Cloud Functions described here were replaced. v1 ignores custom claims, keeps every business under `Businesses/{bid}`, needs the indexes in `firestore.indexes.json`, and deploys no Cloud Functions or Storage on the Spark plan. See `MULTI_BUSINESS_SPEC.md` §0/§0.1 and the [runbook](#multi-business-v1--owner-setup-runbook).
 
 **Who counts as an admin:** an account with **both** the custom claim `admin: true` (only the Admin SDK can set it) **and** `role: 'admin'` on its `Users/{uid}` document (only server code can write it). Removing either one revokes admin access immediately. A customer cannot make themselves an admin by editing documents or app state: the rules refuse `role`, `accountStatus` and order-status fields from customers.
 
@@ -156,6 +482,8 @@ The emulator tests above use local "demo" projects only. The test environment ha
 
 ## 7. Create the first admin account
 
+> **Superseded — do not follow this section for v1.** `set-admin.js` sets the `admin` claim and the root `Users/{uid}.role`, which the v1 rules and apps ignore (it now refuses without `--legacy`). v1 admins come from a licence key or, once, from the Babli migration's `--admin-email`; the Super Admin is made with `node tool/admin/admin.js super-admin grant <email>`. See the [runbook](#multi-business-v1--owner-setup-runbook), steps 5, 8 and 13.
+
 No admin exists yet. Making one needs credentials that must never be in the app, so it is done with the **local Admin SDK tool**, which works on the free plan. Full details, safety checks and troubleshooting are in [tool/admin/README.md](tool/admin/README.md).
 
 1. **Deploy the Firestore rules first** (section 9, step 1). Without them the database stays open to everyone.
@@ -180,6 +508,8 @@ No admin exists yet. Making one needs credentials that must never be in the app,
 Later: `node set-admin.js --project hrecom-cf66a --list` checks all admins, and `--email x --revoke` removes one. Once the Cloud Functions are deployed, admins can also grant and revoke admin access from the Users screen.
 
 ## 8. How to test
+
+> **Partly superseded:** for v1 the first admin comes from the [runbook](#multi-business-v1--owner-setup-runbook) (step 8 or 13), not section 7. The product, order and theme checks below still apply, in the business's store app.
 
 **Admin login**
 1. With the first admin created (section 7), sign in: you land on **Overview**.
@@ -206,6 +536,8 @@ Later: `node set-admin.js --project hrecom-cf66a --list` checks all admins, and 
 **Theme:** Settings → Appearance (or the sun/moon icon in the dashboard). Close and reopen the app: the choice is kept.
 
 ## 9. Remaining manual setup and blockers
+
+> **Superseded — do not follow steps 1–4 below for v1.** They deploy only `firestore:rules` (v1 also needs `firestore:indexes`), assume Storage and Cloud Functions on Blaze, and create the admin with `set-admin.js`. Use the [runbook](#multi-business-v1--owner-setup-runbook) instead. Step 5 (`Ages`) is in runbook step 12. Step 6 still holds: only Android and web point at `hrecom-cf66a`. The limitations list describes the single-store version.
 
 **Do these in order:**
 

@@ -18,7 +18,9 @@ import {
   codIntegration, defaultBranding, defaultPlatformDefaults, integrationCatalog, isValidBusinessId,
   isValidTenantDisplayName, tenantDisplayName, tenantKey,
 } from '../../src/platform-model.js';
-import { businessBootstrapItems, demoCatalog, mapTenantError, runTenantCreate, seedItems } from '../../src/platform-ops.js';
+import {
+  businessBootstrapItems, demoCatalog, mapTenantError, runTenantCreate, runTenantList, seedItems, tenantWarnings,
+} from '../../src/platform-ops.js';
 import { captureStream } from '../helpers.mjs';
 
 describe('platform model', () => {
@@ -216,8 +218,11 @@ class FakeDb {
   }
 
   collection(name) {
+    const top = () => [...this.docs].filter(([path]) => path.startsWith(`${name}/`) && path.split('/').length === 2)
+      .map(([path, data]) => ({ id: path.split('/')[1], data: () => data, get: (key) => data[key] }));
     return {
       doc: (id) => this.doc(`${name}/${id}`),
+      get: async () => ({ docs: top() }),
       where: (field, _op, value) => ({
         get: async () => ({
           docs: [...this.docs].filter(([path, data]) => path.startsWith(`${name}/`) && path.split('/').length === 2 && data[field] === value)
@@ -317,5 +322,54 @@ describe('tenant create (fakes)', () => {
     const { session } = tenantSession({ createError });
     await assert.rejects(runTenantCreate(session, args()), (error) => error.exitCode === ExitCode.REFUSED && /tenant limit/.test(error.message));
     assert.equal(session.db.docs.size, 0);
+  });
+});
+
+describe('tenant list warnings (console-created tenants)', () => {
+  test('a tenant without Email/Password gets a specific warning naming the provider and operation-not-allowed', () => {
+    const warnings = tenantWarnings({
+      tenants: [
+        { tenantId: '', displayName: '(project pool)', emailPassword: true, businessId: 'babli' },
+        { tenantId: 'acme-x1y2', displayName: 'acme', emailPassword: false, businessId: 'acme' },
+        { tenantId: 'globex-a1', displayName: 'globex', emailPassword: true, businessId: 'globex' },
+      ],
+      orphanMappings: [],
+    });
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /Tenant "acme-x1y2" has Email\/Password sign-in turned off/);
+    assert.match(warnings[0], /auth\/operation-not-allowed/);
+    assert.match(warnings[0], /Identity Platform > Tenants > acme-x1y2 > Providers/);
+  });
+
+  test('an unmapped tenant and an orphan mapping are reported; healthy tenants give no warnings', () => {
+    const warnings = tenantWarnings({
+      tenants: [{ tenantId: 'loose-t1', displayName: 'loose', emailPassword: true, businessId: null }],
+      orphanMappings: ['gone-t9'],
+    });
+    assert.equal(warnings.length, 2);
+    assert.match(warnings[0], /Tenant "loose-t1" is not mapped to a business \(no Tenants\/loose-t1\)/);
+    assert.match(warnings[0], /Super Admin app/);
+    assert.match(warnings[1], /Tenants\/gone-t9 maps a tenant that does not exist/);
+    assert.deepEqual(tenantWarnings({ tenants: [{ tenantId: 'ok-1', emailPassword: true, businessId: 'ok' }] }), []);
+  });
+
+  test('tenant list prints the warnings and includes them in --json', async () => {
+    const tenants = [
+      { tenantId: 'acme-x1y2', displayName: 'acme', emailSignInConfig: { enabled: false } },
+      { tenantId: 'globex-a1', displayName: 'globex', emailSignInConfig: { enabled: true, passwordRequired: true } },
+    ];
+    const docs = { 'Tenants/_default': { businessId: 'babli' }, 'Tenants/acme-x1y2': { businessId: 'acme' } };
+    const text = tenantSession({ docs, tenants });
+    const result = await runTenantList(text.session, { json: false });
+    assert.equal(result.warnings.length, 2);
+    assert.match(text.stdout.text(), /acme-x1y2\s+acme\s+disabled\s+acme/);
+    assert.match(text.stderr.text(), /"acme-x1y2" has Email\/Password sign-in turned off/);
+    assert.match(text.stderr.text(), /"globex-a1" is not mapped to a business/);
+
+    const json = tenantSession({ docs, tenants });
+    await runTenantList(json.session, { json: true });
+    const printed = JSON.parse(json.stdout.text());
+    assert.equal(printed.warnings.length, 2);
+    assert.equal(printed.tenants.find((row) => row.tenantId === 'acme-x1y2').emailPassword, false);
   });
 });

@@ -10,7 +10,9 @@ Two command-line tools that use the Firebase Admin SDK on your own computer (fre
 1. a **licence key**: Super Admin app > business > *Admins & keys* > *Generate key*; the admin taps *Admin? Activate with key* on the store app's sign-in screen; or
 2. **`tool/migrate_tenant --admin-email <email>`** while migrating Babli (legacy admins with the claim and the role are carried over automatically).
 
-So `set-admin.js` grant and `--create` refuse unless you add `--legacy` (only for the old single-store app, before the cutover). `--list` (read-only, useful for migration checks) and `--revoke` (removes the legacy claim and role, which also ends that account's read access to the legacy root collections) work without it.
+So `set-admin.js` grant and `--create` refuse unless you add `--legacy` (only for the old single-store app, before the cutover).
+
+**Setting up v1 from scratch?** Follow the ordered owner runbook in [IMPLEMENTATION_REPORT.md](../../IMPLEMENTATION_REPORT.md#multi-business-v1--owner-setup-runbook). It uses the [platform commands](#platform-commands-multi-business-free-spark-plan) below; the legacy step-by-step section is not part of it. `--list` (read-only, useful for migration checks) and `--revoke` (removes the legacy claim and role, which also ends that account's read access to the legacy root collections) work without it.
 
 Steps 2 to 4 below (credentials, install, point the tool at the key) apply to both tools.
 
@@ -235,9 +237,14 @@ node admin.js tenant list --project hrecom-cf66a
 - does nothing when the business already has a tenant;
 - warns when the project already has 2 tenants.
 
-If Google refuses, the tool explains why: Identity Platform or multi-tenancy not enabled, the tenant quota is reached, or billing is required (exit 6). You can also create the tenant in the Google Cloud console and paste its id into the Super Admin app.
+If Google refuses, the tool explains why: Identity Platform or multi-tenancy not enabled, the tenant quota is reached, or billing is required (exit 6).
 
-`tenant list` shows every tenant with its business (from `Tenants`), the `''` slot (`Tenants/_default`), and how many of the 2 free tenants are used.
+**Creating the tenant in the Google Cloud console instead** (Identity Platform > Tenants > Add tenant):
+1. **Enable Email/Password inside the tenant:** select the tenant > Providers > Add a provider > Email / Password > enabled, password required > Save. `tenant create` does this for you; the console does not. Without it, the business admin's key activation and every shopper sign-up fail with Firebase's `auth/operation-not-allowed`, which the store app may show only as a generic error ("Activation failed. Please try again.").
+2. Paste the tenant id into the Super Admin app (Create business, or Profile & branding > Tenant id) and save. The app writes the `Tenants/{tenantId}` = `{businessId}` mapping itself, once, in the same batch; it can not be changed afterwards. (A business that already had the tenant id before that rule has no mapping: write `Tenants/{tenantId}` = `{businessId: "<bid>"}` in the Firebase console.)
+3. Check with `tenant list`.
+
+`tenant list` shows every tenant with its business (from `Tenants`), whether Email/Password sign-in is enabled, the `''` slot (`Tenants/_default`), and how many of the 2 free tenants are used. It warns (also as `warnings` in `--json`) about a tenant with Email/Password turned off (with the console path to fix it), a tenant no business is mapped to, and a mapping whose tenant no longer exists.
 
 ### Seed demo data: `seed`
 
@@ -330,7 +337,7 @@ node admin.js seed --business acme --tenant-id acme-t1 --project demo-babli-admi
 - **The dashboard does not appear after the grant:**
   - Sign out and sign in again.
   - Check that `--list` shows the account as `ok`.
-  - Check that `firestore.rules` from this repository is deployed. The rules need both the claim and the role.
+  - Check that the single-store `firestore.rules` it was made for is deployed: those rules need both the claim and the role. **The v1 rules and apps ignore both**: a v1 admin activates a licence key (or comes from the Babli migration's `--admin-email`).
 
 ---
 
@@ -368,7 +375,7 @@ npm run test:emulators
 
 **Test-only password variable:** `SET_ADMIN_TEST_PASSWORD` is honoured only when both emulator hosts are local (loopback) addresses and the project id starts with `demo-`. In every other case it is ignored, with a warning, and the hidden prompt is used. A real pseudo-terminal would need a native module on Windows, so the prompt is tested with scripted keystrokes on a fake terminal, in-process against the emulators.
 
-**Platform commands:** `test/unit/platform.test.mjs` covers ids, the tenant display name, default documents, argument parsing, value equality, the sync planner, tenant error mapping and `tenant create` with fakes (the quota and Identity Platform errors cannot be produced by the emulator). `test/emulator/platform.emulator.test.mjs` covers `super-admin grant`/`revoke`/`list` including the last-admin guard, `tenant create`/`list` (the Auth emulator supports tenants), and `seed` (dry run, idempotent re-run, refusals).
+**Platform commands:** `test/unit/platform.test.mjs` covers ids, the tenant display name, default documents, argument parsing, value equality, the sync planner, tenant error mapping, `tenant create` and the `tenant list` warnings (Email/Password off, unmapped tenant, orphan mapping) with fakes (the quota and Identity Platform errors cannot be produced by the emulator). `test/emulator/platform.emulator.test.mjs` covers `super-admin grant`/`revoke`/`list` including the last-admin guard, `tenant create`/`list` (the Auth emulator supports tenants), and `seed` (dry run, idempotent re-run, refusals).
 
 `scripts/run-emulator-tests.mjs` takes an optional folder of tests; `tool/migrate_tenant` uses it to run its own emulator tests with this installation.
 

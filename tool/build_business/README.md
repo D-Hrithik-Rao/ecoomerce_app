@@ -48,7 +48,16 @@ node tool/build_business/build.mjs superadmin --web    # web only
 ```
 
 These are `flutter build apk -t lib/main_super_admin.dart` (with `appId=com.hr.com.superadmin`, `appName=Super Admin`) and `flutter build web -t lib/main_super_admin.dart`.
-The web build goes to `build/web/`. It can be hosted on Firebase Hosting (free plan) or opened with any static server.
+The web build goes to `build/web/`, the folder every `flutter build web` uses.
+
+**Hosting the Super Admin web app (Firebase Hosting, free on Spark).** `firebase.json` has a `hosting` target that serves `build/web_super_admin` (with a single-page rewrite to `/index.html`), so a store-app web build in `build/web` can never be published as the Super Admin app. From the project root:
+
+```powershell
+flutter build web --release -t lib/main_super_admin.dart -o "$PWD\build\web_super_admin"   # -o needs an absolute path
+npx.cmd --yes firebase-tools@13.35.1 deploy --only hosting --project hrecom-cf66a
+```
+
+The app is then at `https://hrecom-cf66a.web.app`. Always deploy with `--only hosting`: a bare `firebase deploy` would also try Cloud Functions (Blaze only) and Storage (no bucket on Spark). Full order of steps: the owner runbook in [IMPLEMENTATION_REPORT.md](../../IMPLEMENTATION_REPORT.md#multi-business-v1--owner-setup-runbook), step 11.
 Sign in with an account made a Super Admin by `node tool/admin/admin.js super-admin grant <email>`.
 
 ## Register every new application id in Firebase (free)

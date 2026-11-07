@@ -466,7 +466,37 @@ export async function collectTenants(session) {
     rows.unshift({ tenantId: '', displayName: '(project pool)', emailPassword: true, businessId: owner.get(DEFAULT_TENANT_KEY) });
   }
   const orphanMappings = [...owner.keys()].filter((key) => key !== DEFAULT_TENANT_KEY && !tenants.some((tenant) => tenant.tenantId === key));
-  return { tenants: rows, tenantCount: tenants.length, limit: SPARK_TENANT_LIMIT, orphanMappings };
+  const result = { tenants: rows, tenantCount: tenants.length, limit: SPARK_TENANT_LIMIT, orphanMappings };
+  return { ...result, warnings: tenantWarnings(result) };
+}
+
+/**
+ * Plain-language problems with tenants (for tenant list): a tenant made in the
+ * Google Cloud console without the Email/Password provider (key activation and
+ * shopper sign-up then fail with auth/operation-not-allowed, which the apps can
+ * only report as a generic error), a tenant no business is mapped to, and a
+ * Tenants mapping whose tenant no longer exists.
+ */
+export function tenantWarnings({ tenants = [], orphanMappings = [] }) {
+  const warnings = [];
+  for (const row of tenants) {
+    if (!row.tenantId) continue; // the project pool ('') is not a tenant
+    if (!row.emailPassword) {
+      warnings.push(`Tenant "${row.tenantId}" has Email/Password sign-in turned off. `
+        + 'The business admin cannot activate a licence key and shoppers cannot sign up or sign in '
+        + '(Firebase answers auth/operation-not-allowed, which the apps may show only as a generic error). '
+        + `Turn it on: Google Cloud console > Identity Platform > Tenants > ${row.tenantId} > Providers > `
+        + 'Add a provider > Email / Password (enabled, password required). Tenants made with tenant create have it already.');
+    }
+    if (!row.businessId) {
+      warnings.push(`Tenant "${row.tenantId}" is not mapped to a business (no ${TENANTS}/${row.tenantId}). `
+        + 'Enter it as the Tenant id when you create the business in the Super Admin app (or change it in Profile & branding): '
+        + `the app then writes ${TENANTS}/${row.tenantId} itself. If a business already uses this id, write `
+        + `${TENANTS}/${row.tenantId} = {businessId: "<that business id>"} in the Firebase console (the tools and, after a Blaze upgrade, the Cloud Functions read it).`);
+    }
+  }
+  for (const key of orphanMappings) warnings.push(`${TENANTS}/${key} maps a tenant that does not exist.`);
+  return warnings;
 }
 
 export async function runTenantList(session, args) {
@@ -485,7 +515,7 @@ export async function runTenantList(session, args) {
   }
   io.info('');
   io.info(`${result.tenantCount} of ${SPARK_TENANT_LIMIT} tenant(s) used on the free Spark plan.`);
-  for (const key of result.orphanMappings) io.warn(`${TENANTS}/${key} maps a tenant that does not exist.`);
+  for (const warning of result.warnings) io.warn(warning);
   return result;
 }
 
