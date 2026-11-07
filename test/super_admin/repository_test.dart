@@ -63,7 +63,7 @@ void main() {
       expect(b['contact'], {'name': 'Asha', 'email': 'owner@acme.in', 'phone': '9876543210'});
       expect(b['branding'], {'logoUrl': 'https://res.cloudinary.com/demo/acme.png', 'primaryColor': '#E91E63'});
       expect(b['appIds'], {'android': 'com.example.acme'});
-      expect(b['amc'], {'currentPeriodId': '', 'endDate': '', 'paymentStatus': '', 'state': 'none'});
+      expect(b['amc'], {'currentPeriodId': '', 'endDate': '', 'paymentStatus': '', 'state': 'none', 'windowDays': 30});
       expect(b['createdBy'], saUid);
       expect(b['updatedBy'], saUid);
       expect(b['createdAt'], isA<Timestamp>());
@@ -227,11 +227,15 @@ void main() {
       });
       expect(period['paymentStatus'], 'unpaid');
       var amc = (await db.doc('Businesses/acme').get()).data()!['amc'];
-      expect(amc, {'currentPeriodId': p1, 'endDate': '2027-11-14', 'paymentStatus': 'unpaid', 'state': 'ok'});
+      expect(amc, {'currentPeriodId': p1, 'endDate': '2027-11-14', 'paymentStatus': 'unpaid', 'state': 'ok', 'windowDays': 30});
 
       var r1 = await repo.recordPayment('acme', periodId: p1, amount: 5000, mode: 'upi', reference: 'UTR1', receivedAt: DateTime(2026, 11, 6, 12));
       expect(r1, 'AMC/26-27/0001');
-      expect((await db.doc('PlatformCounters/receipt_26-27').get()).data(), {'next': 2});
+      var counter = (await db.doc('PlatformCounters/receipt_26-27').get()).data()!;
+      expect(counter['next'], 2);
+      var firstPayment = (await db.collection('Businesses/acme/AmcPayments').where('receiptNo', isEqualTo: r1).get()).docs.single;
+      expect(counter['lastPayment'], 'Businesses/acme/AmcPayments/${firstPayment.id}');
+      expect(counter.keys.toSet(), {'next', 'lastPayment'});
       period = (await db.doc('Businesses/acme/AmcPeriods/$p1').get()).data()!;
       expect(period['paidAmount'], 5000);
       expect(period['paymentStatus'], 'partial');
@@ -239,7 +243,7 @@ void main() {
 
       var r2 = await repo.recordPayment('acme', periodId: p1, amount: 7000, mode: 'bank', receivedAt: DateTime(2027, 1, 10, 12));
       expect(r2, 'AMC/26-27/0002');
-      expect((await db.doc('PlatformCounters/receipt_26-27').get()).data(), {'next': 3});
+      expect((await db.doc('PlatformCounters/receipt_26-27').get()).data()!['next'], 3);
       period = (await db.doc('Businesses/acme/AmcPeriods/$p1').get()).data()!;
       expect(period['paymentStatus'], 'paid');
       expect((await db.doc('Businesses/acme').get()).data()!['amc']['paymentStatus'], 'paid');
@@ -247,7 +251,7 @@ void main() {
       // A payment in the next financial year starts a new counter.
       var r3 = await repo.recordPayment('acme', periodId: p1, amount: 1, mode: 'cash', receivedAt: DateTime(2027, 4, 2, 12));
       expect(r3, 'AMC/27-28/0001');
-      expect((await db.doc('PlatformCounters/receipt_27-28').get()).data(), {'next': 2});
+      expect((await db.doc('PlatformCounters/receipt_27-28').get()).data()!['next'], 2);
 
       var payments = (await db.collection('Businesses/acme/AmcPayments').get()).docs.map((d) => d.data()).toList();
       expect(payments, hasLength(3));
@@ -259,7 +263,7 @@ void main() {
       expect(paymentAudits, hasLength(3));
     });
 
-    test('a renewal becomes the current period; payment link is stored on the period', () async {
+    test('a renewal becomes the period to pay; the reminders wait for its payment', () async {
       await createAcme();
       var p1 = await repo.createPeriod('acme', startDate: '2025-12-01', endDate: '2026-11-30', amount: 10000);
       var amc = (await db.doc('Businesses/acme').get()).data()!['amc'];
@@ -267,7 +271,10 @@ void main() {
       var p2 = await repo.createPeriod('acme', startDate: '2026-12-01', endDate: '2027-11-30', amount: 10000);
       amc = (await db.doc('Businesses/acme').get()).data()!['amc'];
       expect(amc['currentPeriodId'], p2);
-      expect(amc['state'], 'ok');
+      // coverage-amc-renewal-hides-reminder: the unpaid renewal does not
+      // move the expiry reminder a year ahead.
+      expect(amc['endDate'], '2026-11-30');
+      expect(amc['state'], 'expiring');
 
       await repo.setPaymentLink('acme', p2, 'https://rzp.io/l/abc');
       expect((await db.doc('Businesses/acme/AmcPeriods/$p2').get()).data()!['paymentLinkUrl'], 'https://rzp.io/l/abc');
@@ -278,6 +285,15 @@ void main() {
       amc = (await db.doc('Businesses/acme').get()).data()!['amc'];
       expect(amc['currentPeriodId'], p2);
       expect(amc['paymentStatus'], 'unpaid');
+      expect(amc['endDate'], '2026-11-30');
+
+      // Paying the renewal (ahead of its start) moves the reminders to its end.
+      await repo.recordPayment('acme', periodId: p2, amount: 10000, mode: 'upi', receivedAt: DateTime(2026, 11, 6, 12));
+      amc = (await db.doc('Businesses/acme').get()).data()!['amc'];
+      expect(amc['currentPeriodId'], p2);
+      expect(amc['paymentStatus'], 'paid');
+      expect(amc['endDate'], '2027-11-30');
+      expect(amc['state'], 'ok');
     });
 
     test('rejects invalid payments and periods', () async {

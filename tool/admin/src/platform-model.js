@@ -69,7 +69,9 @@ export function defaultBranding() {
     platformName: DEFAULT_PLATFORM_NAME,
     logoUrl: '',
     copyrightText: DEFAULT_COPYRIGHT,
-    poweredByText: `Powered by ${DEFAULT_PLATFORM_NAME}`,
+    // Empty: the footers then say "Powered by <platformName>" and follow a
+    // rename (a seeded text would keep the placeholder name).
+    poweredByText: '',
     supportEmail: '',
     supportPhone: '',
     termsUrl: '',

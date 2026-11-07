@@ -4,13 +4,17 @@ import { parseArgs } from 'node:util';
 
 import { CliError, ExitCode } from './errors.js';
 
-export const USAGE_TEXT = `Babli Fashions: make, remove or list store admins (Firebase Admin SDK).
+export const USAGE_TEXT = `Babli Fashions: LEGACY single-store admins (custom claim + root Users role, Firebase Admin SDK).
+
+The multi-business app (v1) ignores the admin claim and the root Users collection: a business admin
+comes from a licence key (Super Admin app, Admins & keys) or from tool/migrate_tenant --admin-email.
+Granting here therefore needs --legacy and only helps the old single-store app before the cutover.
 
 Usage
-  node set-admin.js --project <id> --email <email>            make an existing account an admin
-  node set-admin.js --project <id> --email <email> --create   create the account (asks for a password), then make it an admin
-  node set-admin.js --project <id> --email <email> --revoke   remove admin from an account
-  node set-admin.js --project <id> --list                     list admins and check the role mirror
+  node set-admin.js --project <id> --list                     list legacy admins (read-only; for migration checks)
+  node set-admin.js --project <id> --email <email> --revoke   remove the legacy claim + role (ends legacy reads)
+  node set-admin.js --project <id> --email <email> --legacy            pre-v1 only: make an existing account a legacy admin
+  node set-admin.js --project <id> --email <email> --create --legacy   pre-v1 only: create the account, then the same
 
 Options
   --project <id>   REQUIRED. The Firebase project to change, e.g. hrecom-cf66a. The tool refuses
@@ -19,6 +23,7 @@ Options
   --uid <uid>      The account to change, by uid instead of --email (not with --create).
   --dry-run        Show what would change; change nothing.
   --force          With --revoke: allow removing the last admin.
+  --legacy         Required for the grant and --create commands (old single-store app only).
   --json           With --list: print the result as JSON.
   --debug          Print stack traces for errors (secrets are still masked).
   -h, --help       Show this help.
@@ -49,6 +54,7 @@ const OPTIONS = {
   list: { type: 'boolean' },
   'dry-run': { type: 'boolean' },
   force: { type: 'boolean' },
+  legacy: { type: 'boolean' },
   json: { type: 'boolean' },
   debug: { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
@@ -174,5 +180,13 @@ export function parseCliArgs(argv) {
     throw usageError('--uid must be a Firebase Authentication uid (1-128 characters, no slashes or spaces).');
   }
 
-  return { help: false, mode, project, email, uid, dryRun, force, json, debug: Boolean(values.debug) };
+  // consistency-legacy-set-admin-grant: v1 never reads what grant/--create
+  // write, so they would report success without making a business admin.
+  if ((mode === 'grant' || mode === 'create') && !values.legacy) {
+    throw new CliError(ExitCode.REFUSED,
+      `${mode === 'create' ? '--create' : 'Granting'} writes the legacy admin claim and the root Users role, which the multi-business app (v1) ignores, so the account would NOT become a business admin. Nothing changed.`,
+      { hint: 'For a v1 business admin: generate a licence key in the Super Admin app (Business > Admins & keys), or run tool/migrate_tenant with --admin-email during the Babli migration. Only for the old single-store app before the cutover, add --legacy.' });
+  }
+
+  return { help: false, mode, project, email, uid, dryRun, force, json, legacy: Boolean(values.legacy), debug: Boolean(values.debug) };
 }

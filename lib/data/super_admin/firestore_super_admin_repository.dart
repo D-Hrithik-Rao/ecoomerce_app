@@ -94,6 +94,11 @@ class FirestoreSuperAdminRepository implements SuperAdminRepository {
     ..._updated(),
   };
 
+  /// True when a `Settings/store` contact [value] is still the business
+  /// contact [previous] (or empty), i.e. the store admin has not changed it.
+  static bool _followsProfile(Object ? value, String previous) =>
+    value == null || value == '' || value == previous;
+
   Future<BusinessRecord> _requireBusiness(String bid) async {
     var snap = await _doc(SuperAdminPaths.business(bid)).get();
     var data = snap.data();
@@ -162,6 +167,45 @@ class FirestoreSuperAdminRepository implements SuperAdminRepository {
     _audit(batch.set, action: 'platform.defaults.update', targetType: 'platformSettings', targetId: 'defaults',
       details: defaults.toMap());
     await batch.commit();
+    await _mirrorWindowDays(_windowOf(defaults));
+  }
+
+  /// The "expiring" window of [defaults], within what the rules accept.
+  static int _windowOf(PlatformDefaults defaults) =>
+    AmcLogic.reminderWindowDays(defaults.reminderDaysBefore).clamp(0, 366);
+
+  /// The window from `PlatformSettings/defaults`, or 30 days when they can
+  /// not be read.
+  Future<int> _windowDays() async {
+    try {
+      return _windowOf(await getDefaults());
+    } catch (_) {
+      return AmcLogic.expiringWindowDays;
+    }
+  }
+
+  /// Copies the window into every business's `amc` summary (admins can not
+  /// read the defaults; their AMC banner reads `amc.windowDays`). Best
+  /// effort, after the defaults are saved: a business that can not be
+  /// updated gets the new window with its next AMC change.
+  Future<void> _mirrorWindowDays(int window) async {
+    try {
+      var businesses = await listBusinesses();
+      var batch = _db.batch();
+      var changes = 0;
+      for (var b in businesses) {
+        if (b.amc.windowDays == window) continue;
+        batch.update(_doc(SuperAdminPaths.business(b.id)), {
+          'amc.windowDays': window,
+          'amc.state': b.amc.currentPeriodId.isEmpty ? 'none' : AmcLogic.state(b.amc.endDate, _now(), windowDays: window),
+          ..._updated(),
+        });
+        changes++;
+      }
+      if (changes > 0) await batch.commit();
+    } catch (_) {
+      // Kept for the next AMC change of each business.
+    }
   }
 
   @override
@@ -191,6 +235,8 @@ class FirestoreSuperAdminRepository implements SuperAdminRepository {
       throw SuperAdminException('A business with the id "$bid" already exists.');
     }
     var profile = input.profile;
+    var claimTenant = await _tenantClaim(bid, profile.tenantId);
+    var window = await _windowDays();
     var batch = _db.batch();
     batch.set(bizRef, {
       'businessId': bid,
@@ -198,10 +244,11 @@ class FirestoreSuperAdminRepository implements SuperAdminRepository {
       'status': 'active',
       'lockMode': '',
       'lockReason': '',
-      'amc': AmcLogic.emptySummary,
+      'amc': {...AmcLogic.emptySummary, 'windowDays': window},
       ..._created(),
       ..._updated(),
     });
+    claimTenant?.call(batch);
     batch.set(_doc(SuperAdminPaths.publicProfile(bid)), _publicProfile(profile, 'active', ''));
     batch.set(_doc(SuperAdminPaths.storeSettings(bid)), {
       'shippingFee': input.shippingFee,
@@ -227,12 +274,48 @@ class FirestoreSuperAdminRepository implements SuperAdminRepository {
     await batch.commit();
   }
 
+  /// `Tenants/{tenantId}` maps a tenant to ONE business, create-once (spec
+  /// §0.1 "Tenant id"). Returns the write that creates the mapping in the
+  /// caller's batch, or null when there is nothing to write (project pool,
+  /// or the mapping already names [bid], e.g. made by `tool/admin tenant
+  /// create`). Throws when the tenant belongs to another business.
+  Future<void Function(WriteBatch) ?> _tenantClaim(String bid, String tenantId) async {
+    var t = tenantId.trim();
+    if (t.isEmpty) return null;
+    if (!BusinessRules.tenantIdPattern.hasMatch(t)) {
+      throw SuperAdminException('Tenant id "$t" is not valid: use the id shown in Identity Platform > Tenants.');
+    }
+    var ref = _doc(SuperAdminPaths.tenant(t));
+    var snap = await ref.get();
+    var owner = snap.data()?['businessId'];
+    if (snap.exists && owner == bid) return null;
+    if (snap.exists) {
+      throw SuperAdminException('Tenant "$t" already belongs to business "${owner ?? '?'}". Use another tenant.');
+    }
+    return (batch) => batch.set(ref, {'businessId': bid});
+  }
+
   @override
   Future<void> updateProfile(String businessId, BusinessProfile profile) async {
     var current = await _requireBusiness(businessId);
+    var tenantChanged = profile.tenantId != current.profile.tenantId;
+    var claimTenant = tenantChanged ? await _tenantClaim(businessId, profile.tenantId) : null;
+    var storeRef = _doc(SuperAdminPaths.storeSettings(businessId));
+    var store = (await storeRef.get()).data();
     var batch = _db.batch();
     batch.update(_doc(SuperAdminPaths.business(businessId)), {...profile.toBusinessFields(), ..._updated()});
+    claimTenant?.call(batch);
     batch.set(_doc(SuperAdminPaths.publicProfile(businessId)), _publicProfile(profile, current.status, current.lockMode));
+    // Shoppers see Settings/store's contact first. It starts as a copy of
+    // the business contact; follow the Super Admin's change unless the
+    // store admin has set a contact of their own.
+    var storeContact = <String, dynamic>{
+      if (store != null && _followsProfile(store['contactEmail'], current.profile.contact.email)
+          && store['contactEmail'] != profile.contact.email) 'contactEmail': profile.contact.email,
+      if (store != null && _followsProfile(store['contactPhone'], current.profile.contact.phone)
+          && store['contactPhone'] != profile.contact.phone) 'contactPhone': profile.contact.phone,
+    };
+    if (storeContact.isNotEmpty) batch.update(storeRef, {...storeContact, ..._updated()});
     _audit(batch.set, action: 'business.update', businessId: businessId, targetType: 'business', targetId: businessId,
       details: {
         'name': profile.name,
@@ -417,6 +500,7 @@ class FirestoreSuperAdminRepository implements SuperAdminRepository {
     var bizRef = _doc(SuperAdminPaths.business(businessId));
     var ref = _col(SuperAdminPaths.amcPeriods(businessId)).doc();
     var status = AmcLogic.paymentStatus(amount, 0);
+    var window = await _windowDays();
     await _db.runTransaction<void>((tx) async {
       var existing = await _readPeriodsIn(tx, businessId, bizRef);
       var created = AmcPeriod(id: ref.id, startDate: startDate, endDate: endDate, amount: amount, paymentStatus: status);
@@ -431,7 +515,7 @@ class FirestoreSuperAdminRepository implements SuperAdminRepository {
         ..._created(),
         ..._updated(),
       });
-      tx.update(bizRef, {'amc': _amcSummaryOf([...existing, created]), ..._updated()});
+      tx.update(bizRef, {'amc': _amcSummaryOf([...existing, created], window), ..._updated()});
       _audit(tx.set, action: 'amc.period.create', businessId: businessId, targetType: 'amcPeriod', targetId: ref.id,
         details: {'startDate': startDate, 'endDate': endDate, 'amount': amount});
     });
@@ -451,6 +535,7 @@ class FirestoreSuperAdminRepository implements SuperAdminRepository {
 
     var bizRef = _doc(SuperAdminPaths.business(businessId));
     var ref = _doc(SuperAdminPaths.amcPeriod(businessId, periodId));
+    var window = await _windowDays();
     await _db.runTransaction<void>((tx) async {
       var periods = await _readPeriodsIn(tx, businessId, bizRef);
       var index = periods.indexWhere((p) => p.id == periodId);
@@ -473,7 +558,7 @@ class FirestoreSuperAdminRepository implements SuperAdminRepository {
         'notes': notes.trim(),
         ..._updated(),
       });
-      tx.update(bizRef, {'amc': _amcSummaryOf(periods), ..._updated()});
+      tx.update(bizRef, {'amc': _amcSummaryOf(periods, window), ..._updated()});
       _audit(tx.set, action: 'amc.period.update', businessId: businessId, targetType: 'amcPeriod', targetId: periodId,
         details: {
           'startDate': startDate,
@@ -505,17 +590,17 @@ class FirestoreSuperAdminRepository implements SuperAdminRepository {
     return periods;
   }
 
-  /// The `amc` summary for [periods]: the one with the latest end date.
-  Map<String, dynamic> _amcSummaryOf(List<AmcPeriod> periods) {
-    var current = AmcLogic.currentPeriod<AmcPeriod>(periods, endDate: (p) => p.endDate, startDate: (p) => p.startDate);
-    if (current == null) return Map<String, dynamic>.from(AmcLogic.emptySummary);
-    return AmcLogic.summary(
-      currentPeriodId: current.id,
-      endDate: current.endDate,
-      paymentStatus: current.paymentStatus,
-      today: _now(),
-    );
-  }
+  /// The `amc` summary for [periods] (AmcLogic.summaryOf): the latest
+  /// period to pay, the date the AMC is valid through and the window.
+  Map<String, dynamic> _amcSummaryOf(List<AmcPeriod> periods, int windowDays) => AmcLogic.summaryOf<AmcPeriod>(
+    periods,
+    id: (p) => p.id,
+    endDate: (p) => p.endDate,
+    startDate: (p) => p.startDate,
+    paymentStatus: (p) => p.paymentStatus,
+    today: _now(),
+    windowDays: windowDays,
+  );
 
   @override
   Future<void> setPaymentLink(String businessId, String periodId, String url) async {
@@ -547,25 +632,26 @@ class FirestoreSuperAdminRepository implements SuperAdminRepository {
     var bizRef = _doc(SuperAdminPaths.business(businessId));
     var paymentRef = _col(SuperAdminPaths.amcPayments(businessId)).doc();
     var uid = _uid;
+    var window = await _windowDays();
 
     return _db.runTransaction<String>((tx) async {
       // All reads first (a transaction rule).
       var counterSnap = await tx.get(counterRef);
-      var periodSnap = await tx.get(periodRef);
-      var bizSnap = await tx.get(bizRef);
-      var periodData = periodSnap.data();
-      var bizData = bizSnap.data();
-      if (!periodSnap.exists || periodData == null) throw const SuperAdminException('The AMC period was not found.');
-      if (!bizSnap.exists || bizData == null) throw SuperAdminException('Business "$businessId" was not found.');
+      var periods = await _readPeriodsIn(tx, businessId, bizRef);
+      var index = periods.indexWhere((p) => p.id == periodId);
+      if (index < 0) throw const SuperAdminException('The AMC period was not found.');
 
       var counterData = counterSnap.exists ? counterSnap.data() : null;
       var next = counterData == null ? null : counterData['next'];
       var allocation = Receipts.allocate(next is num ? next.toInt() : null);
       var receiptNo = Receipts.receiptNo(fy, allocation.sequence);
+      // lastPayment ties this number to this payment (the rules check both
+      // ways), so a bump never goes without its payment or serves two.
+      var counter = {'next': allocation.nextAfter, 'lastPayment': paymentRef.path};
       if (allocation.createsCounter) {
-        tx.set(counterRef, {'next': allocation.nextAfter});
+        tx.set(counterRef, counter);
       } else {
-        tx.update(counterRef, {'next': allocation.nextAfter});
+        tx.update(counterRef, counter);
       }
 
       tx.set(paymentRef, {
@@ -579,23 +665,22 @@ class FirestoreSuperAdminRepository implements SuperAdminRepository {
         'createdAt': FieldValue.serverTimestamp(),
       });
 
-      var period = AmcPeriod.fromMap(periodSnap.id, periodData);
+      var period = periods[index];
       var paid = period.paidAmount + amount;
       var status = AmcLogic.paymentStatus(period.amount, paid);
       tx.update(periodRef, {'paidAmount': paid, 'paymentStatus': status, ..._updated()});
 
-      var business = BusinessRecord.fromMap(bizSnap.id, bizData);
-      if (business.amc.currentPeriodId == periodId || business.amc.currentPeriodId.isEmpty) {
-        tx.update(bizRef, {
-          'amc': AmcLogic.summary(
-            currentPeriodId: periodId,
-            endDate: period.endDate,
-            paymentStatus: status,
-            today: _now(),
-          ),
-          ..._updated(),
-        });
-      }
+      // Any payment can move the date the AMC is valid through (a renewal
+      // paid ahead), so the summary is recomputed from all periods.
+      periods[index] = AmcPeriod(
+        id: period.id,
+        startDate: period.startDate,
+        endDate: period.endDate,
+        amount: period.amount,
+        paidAmount: paid,
+        paymentStatus: status,
+      );
+      tx.update(bizRef, {'amc': _amcSummaryOf(periods, window), ..._updated()});
 
       _audit(tx.set, action: 'amc.payment.record', businessId: businessId, targetType: 'amcPayment',
         targetId: paymentRef.id, details: {

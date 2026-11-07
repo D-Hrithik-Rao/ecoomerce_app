@@ -18,6 +18,9 @@ class SuperAdminPaths {
   static String catalogEntry(String providerId) => '$integrationCatalog/$providerId';
   static String receiptCounter(String financialYear) => 'PlatformCounters/receipt_$financialYear';
 
+  /// Tenant -> business mapping `{businessId}` (create-once).
+  static String tenant(String tenantId) => 'Tenants/$tenantId';
+
   // One business.
   static String business(String bid) => '$businesses/$bid';
   static String publicProfile(String bid) => '${business(bid)}/Public/profile';

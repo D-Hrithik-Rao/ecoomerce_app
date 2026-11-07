@@ -118,9 +118,10 @@ class AmcLogic {
     return DateTime(next.year, next.month, next.day - 1);
   }
 
-  /// The period that drives the business's `amc` summary: the one with the
-  /// latest end date (a renewal, once created, replaces the period it
-  /// follows). Ties keep the later start date. Null for no periods.
+  /// The period the admin pays next (`amc.currentPeriodId`): the one with
+  /// the latest end date, so a renewal's payment link shows as soon as it is
+  /// created. Ties keep the later start date. Null for no periods. The
+  /// reminders use [coveredUntil], not this period's end date.
   static T ? currentPeriod<T>(Iterable<T> periods, {required String Function(T) endDate, required String Function(T) startDate}) {
     T ? best;
     for (var period in periods) {
@@ -136,19 +137,69 @@ class AmcLogic {
     return best;
   }
 
-  /// The `amc` map stored on `Businesses/{bid}`.
+  /// The date the AMC is valid through, which drives every reminder: the
+  /// latest end date among the PAID periods and the first period (by start
+  /// date, paid or not, so a new business is reminded before its first
+  /// period ends). An unpaid or part-paid renewal therefore does not move
+  /// the reminders a year ahead; they keep running against the period it
+  /// follows until the renewal is paid. Null for no periods.
+  static String ? coveredUntil<T>(Iterable<T> periods, {
+    required String Function(T) endDate,
+    required String Function(T) startDate,
+    required bool Function(T) isPaid,
+  }) {
+    T ? first;
+    for (var period in periods) {
+      if (first == null || startDate(period).compareTo(startDate(first)) < 0) first = period;
+    }
+    if (first == null) return null;
+    var latest = endDate(first);
+    for (var period in periods) {
+      if (isPaid(period) && endDate(period).compareTo(latest) > 0) latest = endDate(period);
+    }
+    return latest;
+  }
+
+  /// The `amc` map stored on `Businesses/{bid}`. [currentPeriodId] /
+  /// [paymentStatus] name the latest period (what the admin pays next),
+  /// [endDate] is the date the AMC is valid through ([coveredUntil]) and
+  /// [windowDays] the Super Admin's "expiring" window, mirrored for the
+  /// admin app (it can not read `PlatformSettings/defaults`).
   static Map<String, dynamic> summary({
     required String currentPeriodId,
     required String endDate,
     required String paymentStatus,
     required DateTime today,
+    int windowDays = expiringWindowDays,
   }) {
     return {
       'currentPeriodId': currentPeriodId,
       'endDate': endDate,
       'paymentStatus': paymentStatus,
-      'state': currentPeriodId.isEmpty ? 'none' : state(endDate, today),
+      'state': currentPeriodId.isEmpty ? 'none' : state(endDate, today, windowDays: windowDays),
+      'windowDays': windowDays,
     };
+  }
+
+  /// [summary] for a business with these periods (the empty summary when
+  /// there are none).
+  static Map<String, dynamic> summaryOf<T>(Iterable<T> periods, {
+    required String Function(T) id,
+    required String Function(T) endDate,
+    required String Function(T) startDate,
+    required String Function(T) paymentStatus,
+    required DateTime today,
+    int windowDays = expiringWindowDays,
+  }) {
+    var current = currentPeriod<T>(periods, endDate: endDate, startDate: startDate);
+    if (current == null) return {...emptySummary, 'windowDays': windowDays};
+    return summary(
+      currentPeriodId: id(current),
+      endDate: coveredUntil<T>(periods, endDate: endDate, startDate: startDate, isPaid: (p) => paymentStatus(p) == 'paid')!,
+      paymentStatus: paymentStatus(current),
+      today: today,
+      windowDays: windowDays,
+    );
   }
 
   static const emptySummary = {

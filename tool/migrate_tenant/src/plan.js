@@ -101,7 +101,45 @@ export function migratedOrder(data, uid, { businessId = BUSINESS_ID, shippingFee
   if (typeof out.paymentMethod !== 'string' || out.paymentMethod === '') out.paymentMethod = 'cod';
   if (typeof out.shippingFee !== 'number') out.shippingFee = shippingFee;
   if (typeof out.codCharge !== 'number') out.codCharge = 0;
+  // The admin dashboard counts orders by the stored `status` (count()
+  // aggregates), so a legacy order without one gets the stage the app
+  // shows for it (OrderStageFlow.resolve), and the rules' transitions start
+  // from the real stage.
+  if (!ORDER_STAGES.includes(out.status)) out.status = resolveOrderStage(out.status, out.orderStatus);
   return out;
+}
+
+/** OrderStage values (lib/domain/order/entities/order_stage.dart). */
+export const ORDER_STAGES = Object.freeze(['placed', 'confirmed', 'shipped', 'delivered', 'cancelled']);
+const ORDER_STEPS = ['placed', 'confirmed', 'shipped', 'delivered'];
+
+/** OrderStageFlow.stageForTitle: "Order Confirmed" -> 'confirmed', or null. */
+export function stageForTitle(title) {
+  const lower = String(title).toLowerCase();
+  if (lower.includes('cancel')) return 'cancelled';
+  if (lower.includes('deliver')) return 'delivered';
+  if (lower.includes('ship')) return 'shipped';
+  if (lower.includes('confirm') || lower.includes('process')) return 'confirmed';
+  if (lower.includes('place')) return 'placed';
+  return null;
+}
+
+/**
+ * OrderStageFlow.resolve (lib/domain/order/order_stage_flow.dart): a valid
+ * `status`; otherwise the latest done step of the `orderStatus` timeline
+ * (any done "Cancelled" step wins); otherwise 'placed'. Keep the two in sync.
+ */
+export function resolveOrderStage(status, timeline) {
+  if (ORDER_STAGES.includes(status)) return status;
+  let latest = null;
+  for (const entry of Array.isArray(timeline) ? timeline : []) {
+    if (entry === null || typeof entry !== 'object' || entry.done !== true) continue;
+    const stage = stageForTitle(entry.title ?? '');
+    if (stage === null) continue;
+    if (stage === 'cancelled') return 'cancelled';
+    if (latest === null || ORDER_STEPS.indexOf(stage) > ORDER_STEPS.indexOf(latest)) latest = stage;
+  }
+  return latest ?? 'placed';
 }
 
 const LEGACY_ORDER_PATH = /^Users\/([^/]+)\/Orders\/([^/]+)$/;

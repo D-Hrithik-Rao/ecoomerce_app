@@ -23,7 +23,8 @@ rules_version = '2';
 //    the listed fields, correct types, `...By == request.auth.uid` and
 //    timestamps equal to the server time (FieldValue.serverTimestamp()).
 //  - Only the local Admin SDK tool (tool/admin) writes PlatformAdmins and
-//    Tenants. The Admin SDK bypasses these rules.
+//    Tenants/_default; the Admin SDK bypasses these rules. Other Tenants
+//    mappings are also created (once) by the Super Admin app.
 //  - Roles come from documents. Custom claims (`admin`, `bid`, `sa`) are
 //    IGNORED, so an old `admin: true` claim grants nothing.
 //
@@ -641,8 +642,12 @@ service cloud.firestore {
         && optUrl(m, 'logoUrl') && optText(m, 'primaryColor', 32);
     }
 
+    // windowDays: the "expiring" window (days before endDate) the Super Admin
+    // set in PlatformSettings/defaults, mirrored here because business admins
+    // can not read the defaults (their AMC banner uses it).
     function validAmcSummary(m) {
-      return m is map && m.keys().hasOnly(['currentPeriodId', 'endDate', 'paymentStatus', 'state'])
+      return m is map && m.keys().hasOnly(['currentPeriodId', 'endDate', 'paymentStatus', 'state', 'windowDays'])
+        && (!('windowDays' in m) || (m.windowDays is int && m.windowDays >= 0 && m.windowDays <= 366))
         && optText(m, 'currentPeriodId', 128)
         && (m.get('endDate', '') == '' || isoDate(m.get('endDate', '')))
         && m.get('paymentStatus', '') in ['unpaid', 'partial', 'paid', '']
@@ -661,23 +666,29 @@ service cloud.firestore {
 
     // tenantId '' (the project pool) is reserved for the business that
     // Tenants/_default (written by tool/admin) names, i.e. Babli. A non-empty
-    // tenantId that Tenants/{tenantId} (written by `tool/admin tenant create`)
-    // maps to ANOTHER business is refused, so two businesses can not share a
-    // tool-created tenant's accounts. A tenant pasted from the console has no
-    // mapping; the Super Admin app checks those against its business list.
+    // tenantId needs Tenants/{tenantId} to name THIS business after the
+    // write: written by `tool/admin tenant create`, or by the Super Admin
+    // app in the same batch (create-once, see match /Tenants). A mapping is
+    // never changed, so two businesses can never share a tenant's accounts.
     // Checked on create and whenever tenantId changes.
     function validTenantSlot(bid, d) {
       return d.tenantId is string && d.tenantId.size() <= 128
         && ((resource != null && resource.data.get('tenantId', null) == d.tenantId)
-            || (d.tenantId != '' && tenantNotMappedElsewhere(bid, d.tenantId))
+            || (d.tenantId != '' && validTenantId(d.tenantId) && tenantMappedTo(bid, d.tenantId))
             || (d.tenantId == ''
                 && exists(/databases/$(database)/documents/Tenants/_default)
                 && get(/databases/$(database)/documents/Tenants/_default).data.businessId == bid));
     }
 
-    function tenantNotMappedElsewhere(bid, tenantId) {
+    // Identity Platform tenant ids: letters, digits and hyphens (never
+    // '_default', the project-pool key).
+    function validTenantId(tenantId) {
+      return tenantId.matches('^[A-Za-z0-9][A-Za-z0-9-]{0,127}$');
+    }
+
+    function tenantMappedTo(bid, tenantId) {
       let mapping = /databases/$(database)/documents/Tenants/$(tenantId);
-      return !exists(mapping) || get(mapping).data.get('businessId', '') == bid;
+      return existsAfter(mapping) && getAfter(mapping).data.get('businessId', '') == bid;
     }
 
     function validBusiness(bid) {
@@ -824,8 +835,12 @@ service cloud.firestore {
         && after.proof is string && after.proof.size() >= 1 && after.proof.size() <= 64
         // toHexString() prints UPPER-case hex; document ids are lower case.
         && hashing.sha256(after.proof).toHexString().lower() == keyId
+        // A bound key also needs a VERIFIED email: anyone can create an
+        // account with someone else's address, but only its owner can
+        // verify it (the app sends the verification mail first).
         && (before.boundEmail == ''
-            || before.boundEmail == request.auth.token.get('email', '').lower())
+            || (before.boundEmail == request.auth.token.get('email', '').lower()
+                && request.auth.token.get('email_verified', false) == true))
         && inTenant(bid)
         && biz(bid).get('status', 'active') == 'active'
         && notPlatformAdmin()
@@ -856,17 +871,41 @@ service cloud.firestore {
 
     // Receipt numbers look like AMC/26-27/0001. The number must come from
     // PlatformCounters/receipt_{fy} in the same transaction: the counter held
-    // N before the write (or did not exist and N == 1) and holds N + 1 after.
-    function validReceiptNo(r) {
+    // N before the write (or did not exist and N == 1) and holds N + 1 after,
+    // and the counter's lastPayment names THIS payment, so one bump can not
+    // serve two payments (a duplicate number).
+    function validReceiptNo(r, paymentPath) {
       let parts = r.split('/');
       let seq = int(parts[2]);
       let counter = /databases/$(database)/documents/PlatformCounters/$('receipt_' + parts[1]);
       return r.matches('^AMC/[0-9]{2}-[0-9]{2}/[0-9]{4,6}$')
         && getAfter(counter).data.next == seq + 1
+        && getAfter(counter).data.get('lastPayment', '') == paymentPath
         && (exists(counter) ? get(counter).data.next == seq : seq == 1);
     }
 
-    function validAmcPayment(bid) {
+    // PlatformCounters/receipt_{fy} after a create or bump: {next, lastPayment}
+    // where lastPayment = 'Businesses/{bid}/AmcPayments/{paymentId}' is a
+    // payment created in the same write, holding receipt number next - 1 of
+    // this financial year. A bump without a payment (a gap) is refused.
+    function validCounterWrite(counterId) {
+      let d = request.resource.data;
+      let parts = d.lastPayment.split('/');
+      let payment = /databases/$(database)/documents/Businesses/$(parts[1])/AmcPayments/$(parts[3]);
+      let receipt = getAfter(payment).data.get('receiptNo', '');
+      return d.keys().hasOnly(['next', 'lastPayment'])
+        && d.next is int
+        && d.lastPayment is string
+        && d.lastPayment.matches('^Businesses/[a-z][a-z0-9-]{2,29}/AmcPayments/[A-Za-z0-9_-]{1,128}$')
+        && !exists(payment)
+        && existsAfter(payment)
+        && receipt is string
+        && receipt.matches('^AMC/[0-9]{2}-[0-9]{2}/[0-9]{4,6}$')
+        && 'receipt_' + receipt.split('/')[1] == counterId
+        && int(receipt.split('/')[2]) == d.next - 1;
+    }
+
+    function validAmcPayment(bid, paymentId) {
       let d = request.resource.data;
       return d.keys().hasAll(['periodId', 'amount', 'mode', 'reference', 'receivedAt', 'receiptNo',
                               'recordedBy', 'createdAt'])
@@ -882,7 +921,7 @@ service cloud.firestore {
         && optText(d, 'razorpayPaymentId', 64)
         && d.createdAt == request.time
         && d.receiptNo is string
-        && validReceiptNo(d.receiptNo);
+        && validReceiptNo(d.receiptNo, 'Businesses/' + bid + '/AmcPayments/' + paymentId);
     }
 
     // -------------------------------------------------------------------------
@@ -972,15 +1011,62 @@ service cloud.firestore {
         && d.createdAt == request.time;
     }
 
-    // Admin-written entries (today only 'admin.activate': {keyLast4, email})
-    // keep `details` small: no map or list values (join() refuses them),
-    // text and number values of at most 2000 characters in all, and key
-    // names of at most 1000 characters in all. An admin, even of a
-    // locked business, can then not fill the log or the shared quota with
-    // near-1 MiB entries. Super Admin entries are not limited this way.
+    // Admin-written entries keep `details` small: no map or list values
+    // (join() refuses them), text and number values of at most 2000
+    // characters in all, and key names of at most 1000 characters in all.
+    // Super Admin entries are not limited this way.
     function smallAdminAuditDetails(details) {
       return details.keys().join('').size() <= 1000
         && details.values().join('').size() <= 2000;
+    }
+
+    // An admin writes only these entries, each in the batch of the change it
+    // records, so an admin can not append entries at will (no rate limit
+    // exists without functions) or invent actions:
+    //  - 'admin.activate' {keyLast4, email}: the key-activation batch that
+    //    consumes the key named by the caller's Admins record;
+    //  - 'settings.store.update' {shippingFee, freeShippingAbove}, target
+    //    {type 'settings', id 'store'}: the batch that saves Settings/store;
+    //  - 'integration.update' {enabled, extraCharge, maxOrderValue}, target
+    //    {type 'integration', id providerId}: the batch that saves that
+    //    Integrations doc.
+    // Settings and integration details are short text values. A new admin
+    // action needs its own branch here.
+    function validAdminAuditEntry(bid) {
+      let d = request.resource.data;
+      let admin = bizAdminPath(bid, request.auth.uid);
+      return smallAdminAuditDetails(d.details)
+        && ((d.action == 'admin.activate'
+             && d.details.keys().hasOnly(['keyLast4', 'email'])
+             && existsAfter(admin)
+             && keyConsumedNowBy(bid, getAfter(admin).data.keyId))
+          || (d.action == 'settings.store.update'
+             && d.target == {'type': 'settings', 'id': 'store'}
+             && d.details.keys().hasOnly(['shippingFee', 'freeShippingAbove'])
+             && textDetails(d.details, ['shippingFee', 'freeShippingAbove'])
+             && writtenNowByCaller(/databases/$(database)/documents/Businesses/$(bid)/Settings/store))
+          || (d.action == 'integration.update'
+             && d.target.keys().hasAll(['type', 'id'])
+             && d.target.type == 'integration'
+             && d.target.id is string && d.target.id.matches('^[a-z][a-z0-9_-]{0,63}$')
+             && d.details.keys().hasOnly(['enabled', 'extraCharge', 'maxOrderValue'])
+             && d.details.get('enabled', 'false') in ['true', 'false']
+             && textDetails(d.details, ['extraCharge', 'maxOrderValue'])
+             && writtenNowByCaller(/databases/$(database)/documents/Businesses/$(bid)/Integrations/$(d.target.id))));
+    }
+
+    // Each of the named detail values, when present, is text of at most 64 characters.
+    function textDetails(details, names) {
+      return (!(names[0] in details) || (details[names[0]] is string && details[names[0]].size() <= 64))
+        && (names.size() < 2 || !(names[1] in details) || (details[names[1]] is string && details[names[1]].size() <= 64));
+    }
+
+    // The document is written in this same request by the caller (stamped
+    // updatedAt == request.time, updatedBy == caller).
+    function writtenNowByCaller(p) {
+      return existsAfter(p)
+        && getAfter(p).data.get('updatedAt', null) == request.time
+        && getAfter(p).data.get('updatedBy', '') == request.auth.uid;
     }
 
     // -------------------------------------------------------------------------
@@ -1062,9 +1148,22 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // tenant -> business map, written by tool/admin only.
+    // tenant -> business map {businessId}, create-once. Written by tool/admin
+    // (`tenant create`, Tenants/_default for the project pool) or by the
+    // Super Admin app in the batch that gives a business this tenantId
+    // (create business, tenant id change). The Super Admin may read one
+    // mapping to explain a clash; nobody changes or deletes one.
     match /Tenants/{tenantKey} {
-      allow read, write: if false;
+      allow get: if isSuperAdmin();
+      allow list: if false;
+      allow create: if isSuperAdmin()
+        && validTenantId(tenantKey)
+        && request.resource.data.keys().hasOnly(['businessId'])
+        && request.resource.data.businessId is string
+        && request.resource.data.businessId.matches('^[a-z][a-z0-9-]{2,29}$')
+        && existsAfter(bizPath(request.resource.data.businessId))
+        && getAfter(bizPath(request.resource.data.businessId)).data.tenantId == tenantKey;
+      allow update, delete: if false;
     }
 
     match /PlatformAuditLog/{entryId} {
@@ -1075,21 +1174,23 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    // receipt_{fy}: {next} = the next receipt number to hand out. The Super
-    // Admin app reads and bumps it in the transaction that records a payment.
-    // A new year's counter is created only as {next: 2}, by the transaction
-    // that issues receipt 0001 (validReceiptNo), so a year never starts at a
-    // later number.
+    // receipt_{fy}: {next, lastPayment} = the next receipt number to hand out
+    // and the payment that took the previous one. The Super Admin app reads
+    // and bumps it in the transaction that records a payment; the counter
+    // and the payment check each other (validCounterWrite, validReceiptNo),
+    // so every number belongs to exactly one payment. A new year's counter
+    // is created only as {next: 2}, by the transaction that issues receipt
+    // 0001, so a year never starts at a later number.
     match /PlatformCounters/{counterId} {
       allow get: if isSuperAdmin();
       allow list: if false;
       allow create: if isSuperAdmin()
         && counterId.matches('^receipt_[0-9]{2}-[0-9]{2}$')
-        && request.resource.data.keys().hasOnly(['next'])
-        && request.resource.data.next == 2;
+        && request.resource.data.next == 2
+        && validCounterWrite(counterId);
       allow update: if isSuperAdmin()
-        && request.resource.data.keys().hasOnly(['next'])
-        && request.resource.data.next == resource.data.next + 1;
+        && request.resource.data.next == resource.data.next + 1
+        && validCounterWrite(counterId);
       allow delete: if false;
     }
 
@@ -1238,7 +1339,7 @@ service cloud.firestore {
 
       match /AmcPayments/{paymentId} {
         allow read: if isSuperAdmin() || isAdmin(bid);
-        allow create: if isSuperAdmin() && validAmcPayment(bid);
+        allow create: if isSuperAdmin() && validAmcPayment(bid, paymentId);
         allow update, delete: if false;   // payments are records
       }
 
@@ -1262,7 +1363,7 @@ service cloud.firestore {
           && request.resource.data.get('businessId', bid) == bid
           && ((request.resource.data.actorRole == 'superAdmin' && isSuperAdmin())
               || (request.resource.data.actorRole == 'admin'
-                  && smallAdminAuditDetails(request.resource.data.details)
+                  && validAdminAuditEntry(bid)
                   && isAdminAfter(bid)));
         allow update, delete: if false;
       }

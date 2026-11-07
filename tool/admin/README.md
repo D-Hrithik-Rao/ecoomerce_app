@@ -1,17 +1,22 @@
-# Babli Fashions: first-admin tool (`tool/admin`)
+# Platform admin tools (`tool/admin`)
 
-`set-admin.js` makes an account a store admin. It also removes admins and lists them. It uses the Firebase Admin SDK on your own computer, so it works on the free Spark plan and does not need Cloud Functions.
+Two command-line tools that use the Firebase Admin SDK on your own computer (free Spark plan, no Cloud Functions):
 
-An account is an admin only when it has **both** of these. The security rules in `firestore.rules` check both:
+- **`admin.js`**: the multi-business platform (v1): make the **Super Admin**, create **tenants**, seed demo data. See [Platform commands](#platform-commands-multi-business-free-spark-plan).
+- **`set-admin.js`**: the **legacy** single-store admins (custom claim `admin: true` + root `Users/{uid}.role`).
 
-1. the custom claim `admin: true` on the sign-in account. Only the Admin SDK can set it, and
-2. `role: 'admin'` on its `Users/{uid}` document (the "role mirror"). No app can write this field.
+**Business admins in v1 (Babli and every other business) are NOT made with this tool.** The v1 rules and apps ignore the admin claim and the root `Users` collection; an admin is `Businesses/{bid}/Users/{uid}.role == 'admin'`, set only by:
 
-The tool always sets or removes the two together.
+1. a **licence key**: Super Admin app > business > *Admins & keys* > *Generate key*; the admin taps *Admin? Activate with key* on the store app's sign-in screen; or
+2. **`tool/migrate_tenant --admin-email <email>`** while migrating Babli (legacy admins with the claim and the role are carried over automatically).
+
+So `set-admin.js` grant and `--create` refuse unless you add `--legacy` (only for the old single-store app, before the cutover). `--list` (read-only, useful for migration checks) and `--revoke` (removes the legacy claim and role, which also ends that account's read access to the legacy root collections) work without it.
+
+Steps 2 to 4 below (credentials, install, point the tool at the key) apply to both tools.
 
 ---
 
-## Make the first admin, step by step (Windows)
+## Legacy: make a single-store admin, step by step (Windows, pre-v1 app only)
 
 You need:
 
@@ -81,7 +86,7 @@ Get-ChildItem Env:*EMULATOR*
 First, preview what will change. `--dry-run` writes nothing:
 
 ```powershell
-node set-admin.js --project hrecom-cf66a --email you@example.com --dry-run
+node set-admin.js --project hrecom-cf66a --email you@example.com --legacy --dry-run
 ```
 
 **Check the `Account` block.** *Created* must be the time you registered. Anyone can register any email address in the app, so if you do not recognise the account, **stop**: someone else registered your address before you did. In that case, delete that account in Firebase console > **Authentication** > **Users** and register again, or use `--create`.
@@ -89,7 +94,7 @@ node set-admin.js --project hrecom-cf66a --email you@example.com --dry-run
 Then run it for real:
 
 ```powershell
-node set-admin.js --project hrecom-cf66a --email you@example.com
+node set-admin.js --project hrecom-cf66a --email you@example.com --legacy
 ```
 
 Expected output (shortened):
@@ -109,7 +114,7 @@ Done: you@example.com is now an admin of hrecom-cf66a.
 **Alternative: create the account with the tool.**
 
 ```powershell
-node set-admin.js --project hrecom-cf66a --email you@example.com --create
+node set-admin.js --project hrecom-cf66a --email you@example.com --create --legacy
 ```
 
 - The tool asks for the password twice. Nothing is shown while you type, and it must be at least 12 characters.
@@ -118,7 +123,7 @@ node set-admin.js --project hrecom-cf66a --email you@example.com --create
 
 ### 6. Sign out and sign in again in the app
 
-The admin claim is stored in the sign-in token, and the app only gets a new token when you sign in. Sign out (Settings > Sign out) and sign in with the admin account; the admin dashboard opens. Closing the app completely and reopening it also works.
+The admin claim is stored in the sign-in token, and the app only gets a new token when you sign in. Sign out (Settings > Sign out) and sign in with the admin account; the old single-store app then opens the admin dashboard. (The v1 app ignores this claim: see the top of this page.) Closing the app completely and reopening it also works.
 
 ### 7. Delete the key
 
@@ -143,7 +148,7 @@ Next time you need the tool, generate a new key.
 
 | What | Command |
 |---|---|
-| Make another account an admin | `node set-admin.js --project hrecom-cf66a --email them@example.com` |
+| Make another legacy admin (pre-v1 app only) | `node set-admin.js --project hrecom-cf66a --email them@example.com --legacy` |
 | Remove admin from an account | `node set-admin.js --project hrecom-cf66a --email them@example.com --revoke` |
 | Remove the last admin on purpose | `... --revoke --force` |
 | Clean up a role mirror whose sign-in account was deleted | `node set-admin.js --project hrecom-cf66a --uid <uid> --revoke` |
@@ -192,7 +197,13 @@ The Super Admin is a **project-level** account (not inside any tenant). `Platfor
    node admin.js super-admin grant boss@example.com --project hrecom-cf66a
    ```
 
-   This writes `PlatformAdmins/{uid}` = `{active: true, email, createdAt, createdBy: 'tool'}` and a `PlatformAuditLog` entry. The account must already exist (exit 5 otherwise) and must not be disabled (exit 6). It must not be an admin of the business on the project pool (Babli, `Businesses/babli/Users/{uid}.role == 'admin'`): a Super Admin token would pass that business's admin check and read its shoppers, so this is refused (exit 6). Use a separate account, or remove that admin first.
+   This writes `PlatformAdmins/{uid}` = `{active: true, email, createdAt, createdBy: 'tool'}` and a `PlatformAuditLog` entry. The account must already exist (exit 5 otherwise) and must not be disabled (exit 6).
+
+   Babli uses the same (project-level) account pool, and the Babli app sends **any** account with a `PlatformAdmins` record to "Use the Super Admin app", as admin and as shopper. So:
+   - an admin of Babli (`Businesses/babli/Users/{uid}.role == 'admin'`), or a legacy store admin (root `Users/{uid}.role == 'admin'` or the `admin` claim, who would be migrated as Babli's admin), is **refused** (exit 6), even with `--force`;
+   - an account with a Babli shopper profile is refused too, unless you add `--force` to accept that it can no longer use the Babli app.
+
+   Use a dedicated email for the Super Admin.
 
 | What | Command |
 |---|---|
@@ -219,7 +230,7 @@ node admin.js tenant list --project hrecom-cf66a
 
 `tenant create <businessId>`:
 - creates the tenant with email/password sign-in. Its display name is derived from the business id (4-20 letters, digits and hyphens, starting with a letter; e.g. `acme`, `ab1-shop`);
-- writes `Tenants/{tenantId}` = `{businessId}`;
+- writes `Tenants/{tenantId}` = `{businessId}`; (the Super Admin app writes the same create-once mapping itself when you paste a tenant made in the Google Cloud console; once written, a mapping can not be changed by any app, so two businesses never share a tenant);
 - sets `Businesses/{bid}.tenantId` when the business exists. A business that uses the project pool (`tenantId ''`, i.e. Babli) is only moved with `--force`, because its shoppers' logins must move too (then run `tool/migrate_tenant --tenant-id <new id>`, without `--force`). The move also deletes `Tenants/_default` when it names that business;
 - does nothing when the business already has a tenant;
 - warns when the project already has 2 tenants.

@@ -156,7 +156,7 @@ void main() {
     test('summary map', () {
       expect(
         AmcLogic.summary(currentPeriodId: 'p1', endDate: '2026-11-20', paymentStatus: 'unpaid', today: today),
-        {'currentPeriodId': 'p1', 'endDate': '2026-11-20', 'paymentStatus': 'unpaid', 'state': 'expiring'},
+        {'currentPeriodId': 'p1', 'endDate': '2026-11-20', 'paymentStatus': 'unpaid', 'state': 'expiring', 'windowDays': 30},
       );
       expect(AmcLogic.emptySummary['state'], 'none');
     });

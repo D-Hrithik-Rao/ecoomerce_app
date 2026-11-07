@@ -119,11 +119,16 @@ class AmcSummary {
   final String paymentStatus;
   final String state;
 
+  /// The Super Admin's "expiring" window mirrored for the admin app; null
+  /// when not written yet.
+  final int ? windowDays;
+
   const AmcSummary({
     this.currentPeriodId = '',
     this.endDate = '',
     this.paymentStatus = '',
     this.state = 'none',
+    this.windowDays,
   });
 
   factory AmcSummary.fromMap(Map<String, dynamic> map) => AmcSummary(
@@ -131,6 +136,7 @@ class AmcSummary {
     endDate: readString(map, 'endDate'),
     paymentStatus: readString(map, 'paymentStatus'),
     state: readString(map, 'state', 'none'),
+    windowDays: readNumOrNull(map, 'windowDays')?.toInt(),
   );
 
   Map<String, dynamic> toMap() => {
@@ -138,6 +144,7 @@ class AmcSummary {
     'endDate': endDate,
     'paymentStatus': paymentStatus,
     'state': state,
+    if (windowDays != null) 'windowDays': windowDays,
   };
 
   bool get isUnpaid => paymentStatus == 'unpaid' || paymentStatus == 'partial';

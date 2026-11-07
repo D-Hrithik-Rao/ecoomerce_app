@@ -187,21 +187,31 @@ export async function runSuperAdminGrant(session, args) {
   }
 
   // The business on the project pool (Babli, tenantId '') shares this account
-  // pool. A Super Admin who is also its admin could read its shoppers' data,
-  // so that is refused; a plain shopper profile only gets a warning.
+  // pool. The store app sends any account with a PlatformAdmins record to
+  // "Use the Super Admin app" (as admin AND as shopper), and the rules never
+  // let it be that business's admin. So an admin of that business (in v1, or
+  // a legacy admin who will be migrated as one) is refused, and a shopper
+  // profile needs --force: the account can no longer use that store app.
   const poolMapping = await db.collection(TENANTS).doc(DEFAULT_TENANT_KEY).get();
   const poolBusinessId = poolMapping.get('businessId') || 'babli';
   const [legacyProfile, babliProfile] = await Promise.all([
     db.collection('Users').doc(user.uid).get(),
     db.doc(`${BUSINESSES}/${poolBusinessId}/Users/${user.uid}`).get(),
   ]);
-  if (babliProfile.get('role') === 'admin') {
+  const legacyAdmin = legacyProfile.get('role') === 'admin' || user.customClaims?.admin === true;
+  if (babliProfile.get('role') === 'admin' || legacyAdmin) {
     throw new CliError(ExitCode.REFUSED,
-      `${user.email} is an admin of business "${poolBusinessId}", which uses the project-level pool. A Super Admin may not also be its admin (it would then read that business's shoppers). Nothing changed.`,
-      { hint: `Use a separate account for the Super Admin, or remove this admin from "${poolBusinessId}" in the Super Admin app first.` });
+      `${user.email} is ${legacyAdmin ? 'a legacy store admin' : 'an admin'} of business "${poolBusinessId}", which uses the project-level pool. `
+        + `As a Super Admin it would be locked out of the ${poolBusinessId} app ("Use the Super Admin app") and could not be its admin. Nothing changed.`,
+      { hint: `Use a separate email for the Super Admin. To remove this admin first: the Super Admin app (Admins & keys)${legacyAdmin ? ', or node set-admin.js --email <email> --revoke for the legacy claim' : ''}.` });
   }
   if (legacyProfile.exists || babliProfile.exists) {
-    io.warn('This account also has a Babli shopper profile (Babli uses the project-level pool). It works, but a dedicated email for the Super Admin is safer.');
+    if (!args.force) {
+      throw new CliError(ExitCode.REFUSED,
+        `${user.email} has a ${poolBusinessId} shopper profile (that store uses the project-level pool). Once it is a Super Admin, the ${poolBusinessId} app blocks it with "Use the Super Admin app": it can no longer shop there. Nothing changed.`,
+        { hint: 'Use a separate email for the Super Admin (recommended), or add --force to accept losing that shopper account.' });
+    }
+    io.warn(`--force: ${user.email} can no longer use the ${poolBusinessId} app once it is a Super Admin.`);
   }
 
   printPlan(io, [existing

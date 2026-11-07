@@ -37,7 +37,8 @@ beforeEach(() => clearEmulators());
 after(() => closeAdminSdk());
 
 /** set-admin.js --project <emulator project> ...args */
-const cli = (...args) => runCli(['--project', project, ...args]);
+// grant / --create need --legacy (v1 ignores the claim); --list and --revoke accept it too.
+const cli = (...args) => runCli(['--project', project, '--legacy', ...args]);
 
 /** A customer as the app registers one: sign-in account plus the 7-field signup profile. */
 async function registerCustomer(email, { claims, profile = true, displayName, extra = {} } = {}) {
@@ -203,7 +204,7 @@ describe('grant (default command)', () => {
 describe('--create', () => {
   test('creates the account with the emulator-only test password; it signs in with an admin token', async () => {
     const password = 'Emulator-Only-Pass-42';
-    const result = await runCli(['--project', project, '--email', 'new.admin@example.com', '--create'], {
+    const result = await runCli(['--project', project, '--email', 'new.admin@example.com', '--create', '--legacy'], {
       env: { ...process.env, SET_ADMIN_TEST_PASSWORD: password },
     });
     assert.equal(result.code, 0, result.output);
@@ -228,7 +229,7 @@ describe('--create', () => {
     const env = { ...process.env };
     delete env.SET_ADMIN_TEST_PASSWORD;
     const code = await main({
-      argv: ['--project', project, '--email', 'typed.admin@example.com', '--create'],
+      argv: ['--project', project, '--email', 'typed.admin@example.com', '--create', '--legacy'],
       env,
       stdin,
       stdout,
@@ -245,7 +246,7 @@ describe('--create', () => {
   });
 
   test('a too short password exits with 7 and creates nothing', async () => {
-    const result = await runCli(['--project', project, '--email', 'new.admin@example.com', '--create'], {
+    const result = await runCli(['--project', project, '--email', 'new.admin@example.com', '--create', '--legacy'], {
       env: { ...process.env, SET_ADMIN_TEST_PASSWORD: 'short-pass' },
     });
     assert.equal(result.code, 7, result.output);
@@ -256,7 +257,7 @@ describe('--create', () => {
   test('without a terminal (and without the test variable) it exits with 7 and creates nothing', async () => {
     const env = { ...process.env };
     delete env.SET_ADMIN_TEST_PASSWORD;
-    const result = await runCli(['--project', project, '--email', 'new.admin@example.com', '--create'], { env, input: 'Piped-Password-123\n' });
+    const result = await runCli(['--project', project, '--email', 'new.admin@example.com', '--create', '--legacy'], { env, input: 'Piped-Password-123\n' });
     assert.equal(result.code, 7, result.output);
     assert.match(result.stderr, /not an interactive terminal/);
     assert.doesNotMatch(result.output, /Piped-Password-123/);
@@ -266,7 +267,7 @@ describe('--create', () => {
   test('never takes over an existing account (exit 6); an existing admin is left as is (exit 0)', async () => {
     const existing = await registerCustomer('taken@example.com');
     const env = { ...process.env, SET_ADMIN_TEST_PASSWORD: 'Another-Password-77' };
-    const refused = await runCli(['--project', project, '--email', 'taken@example.com', '--create'], { env });
+    const refused = await runCli(['--project', project, '--email', 'taken@example.com', '--create', '--legacy'], { env });
     assert.equal(refused.code, 6, refused.output);
     assert.match(refused.stderr, /never takes over an existing account/);
     assert.match(refused.stderr, /without --create/);
@@ -274,7 +275,7 @@ describe('--create', () => {
     await signIn('taken@example.com', CUSTOMER_PASSWORD); // password untouched
 
     await makeAdmin(existing);
-    const idempotent = await runCli(['--project', project, '--email', 'taken@example.com', '--create'], { env });
+    const idempotent = await runCli(['--project', project, '--email', 'taken@example.com', '--create', '--legacy'], { env });
     assert.equal(idempotent.code, 0, idempotent.output);
     assert.match(idempotent.stdout, /already exists and is already an admin/);
     await signIn('taken@example.com', CUSTOMER_PASSWORD);
@@ -464,7 +465,7 @@ describe('project and credentials safety', () => {
       ['--email', 'new.admin@example.com', '--create'],
       ['--list'],
     ]) {
-      const result = await runCli(['--project', 'demo-other-place', ...args], {
+      const result = await runCli(['--project', 'demo-other-place', '--legacy', ...args], {
         env: { ...process.env, SET_ADMIN_TEST_PASSWORD: 'Emulator-Only-Pass-42' },
       });
       assert.equal(result.code, 3, `${args.join(' ')}\n${result.output}`);
@@ -476,7 +477,7 @@ describe('project and credentials safety', () => {
 
   test('warns when GOOGLE_APPLICATION_CREDENTIALS points into the project folder (or the D:\\ repository)', async () => {
     await registerCustomer('owner@example.com');
-    const inside = await runCli(['--project', project, '--email', 'owner@example.com', '--dry-run'], {
+    const inside = await runCli(['--project', project, '--email', 'owner@example.com', '--dry-run', '--legacy'], {
       env: { ...process.env, GOOGLE_APPLICATION_CREDENTIALS: path.join(toolDir, 'test', 'service-account-not-a-real-key.json') },
     });
     assert.equal(inside.code, 0, inside.output);
@@ -484,7 +485,7 @@ describe('project and credentials safety', () => {
     assert.match(inside.stderr, /inside the project folder/);
     if (driveRootIsRepo) assert.match(inside.stderr, /inside the git working tree/);
 
-    const outside = await runCli(['--project', project, '--email', 'owner@example.com', '--dry-run'], {
+    const outside = await runCli(['--project', project, '--email', 'owner@example.com', '--dry-run', '--legacy'], {
       env: { ...process.env, GOOGLE_APPLICATION_CREDENTIALS: path.join(os.tmpdir(), 'service-account-not-a-real-key.json') },
     });
     assert.equal(outside.code, 0, outside.output);

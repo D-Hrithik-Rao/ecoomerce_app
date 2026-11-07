@@ -169,7 +169,7 @@ class _BusinessProfileFieldsState extends State<BusinessProfileFields> {
             gap,
             pair(
               field(c.contactEmail, 'Email', keyboard: TextInputType.emailAddress, validator: BusinessRules.optionalEmail,
-                helper: 'Also shown to shoppers as the support email.'),
+                helper: 'Also shown to shoppers as the support email (unless the store admin set another one in Settings).'),
               field(c.contactPhone, 'Phone', keyboard: TextInputType.phone, validator: BusinessRules.optionalPhone,
                 helper: 'Used for WhatsApp reminders (with country code, or 10 digits for India).'),
             ),

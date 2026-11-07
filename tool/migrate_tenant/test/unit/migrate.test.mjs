@@ -16,7 +16,7 @@ import { REDACTED_HASH, importRecord, planAuthImport, scryptHashOption, unusable
 import { checkBackupRoot, writeBackup } from '../../src/backup.js';
 import { ensureTenantExists, makeRunId } from '../../src/migrate.js';
 import {
-  assignOrderIds, classifyLegacyAdmins, copiedPaths, migratedAudit, migratedOrder, planCopy, sourceCounts, verifyPlanned,
+  assignOrderIds, classifyLegacyAdmins, resolveOrderStage, copiedPaths, migratedAudit, migratedOrder, planCopy, sourceCounts, verifyPlanned,
 } from '../../src/plan.js';
 import { eligibleRun } from '../../src/purge.js';
 
@@ -48,12 +48,26 @@ function source(overrides = {}) {
 describe('planning', () => {
   test('orders get userId, businessId, paymentMethod cod, shippingFee 99 and codCharge 0 when missing', () => {
     assert.deepEqual(migratedOrder({ totalPrice: 5 }, 'u1'), {
-      totalPrice: 5, userId: 'u1', businessId: 'babli', paymentMethod: 'cod', shippingFee: 99, codCharge: 0,
+      totalPrice: 5, userId: 'u1', businessId: 'babli', paymentMethod: 'cod', shippingFee: 99, codCharge: 0, status: 'placed',
     });
     const kept = migratedOrder({ userId: 'other', shippingFee: 0, paymentMethod: 'cod', codCharge: 10 }, 'u1');
     assert.equal(kept.userId, 'u1', 'the owner always comes from the legacy path (tools-10)');
     assert.equal(kept.shippingFee, 0);
     assert.equal(kept.codCharge, 10);
+  });
+
+  test('legacy orders get the status OrderStageFlow.resolve shows (dashboard counts by status)', () => {
+    const step = (title, done) => ({ title, done, createdDate: null });
+    const timeline = [step('Order Placed', true), step('Order Confirmed', true), step('Shipped', true), step('Delivered', false)];
+    assert.equal(migratedOrder({ orderStatus: timeline }, 'u1').status, 'shipped');
+    assert.equal(migratedOrder({ orderStatus: [...timeline, step('Cancelled', true)] }, 'u1').status, 'cancelled');
+    assert.equal(migratedOrder({ status: 'delivered', orderStatus: timeline }, 'u1').status, 'delivered', 'a valid status is kept');
+    assert.equal(migratedOrder({ status: 'weird', orderStatus: timeline }, 'u1').status, 'shipped', 'an invalid status is replaced');
+    assert.equal(migratedOrder({}, 'u1').status, 'placed');
+    // Same title matching as stageForTitle: processing = confirmed, undone steps ignored, unknown titles skipped.
+    assert.equal(resolveOrderStage(undefined, [step('Processing', true), step('Shipped', false), step('Packed', true)]), 'confirmed');
+    assert.equal(resolveOrderStage(null, 'not a list'), 'placed');
+    assert.equal(resolveOrderStage(undefined, [null, step('Order Placed', true)]), 'placed');
   });
 
   test('order id clash between users: smallest uid keeps the id, others become {oid}_{uid}', () => {

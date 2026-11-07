@@ -12,6 +12,9 @@ class BusinessRules {
   static const projectPoolBusinessId = 'babli';
 
   static final businessIdPattern = RegExp(r'^[a-z][a-z0-9-]{2,29}$');
+
+  /// Identity Platform tenant ids (the rules' validTenantId).
+  static final tenantIdPattern = RegExp(r'^[A-Za-z0-9][A-Za-z0-9-]{0,127}$');
   static final _gstin = RegExp(r'^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$');
   static final _hexColor = RegExp(r'^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$');
   static final _email = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
@@ -61,13 +64,15 @@ class BusinessRules {
     return null;
   }
 
-  /// Empty, or an https URL (the rules refuse anything else).
+  /// Empty, or an https URL (the rules refuse anything else). The scheme
+  /// must be lower case: the rules and the store app compare "https://"
+  /// exactly, although Uri would accept "HTTPS".
   static String ? optionalHttpsUrl(String ? value) {
     var v = (value ?? '').trim();
     if (v.isEmpty) return null;
     if (v.length > 2048) return 'URL is too long';
     var uri = Uri.tryParse(v);
-    if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) return 'Must start with https://';
+    if (!v.startsWith('https://') || uri == null || uri.host.isEmpty) return 'Must start with https:// (lower case)';
     return null;
   }
 
@@ -108,8 +113,8 @@ class BusinessRules {
 
   /// Problems with using [tenantId] for business [businessId], given the
   /// other businesses. Returns `(error, warning)`: an error blocks saving.
-  /// The Super Admin cannot read `Tenants/*`, so this works from the
-  /// businesses list; the rules have the final word.
+  /// Works from the businesses list; saving also checks the
+  /// `Tenants/{tenantId}` mapping, and the rules have the final word.
   static ({String ? error, String ? warning}) tenantCheck({
     required String businessId,
     required String tenantId,
@@ -118,6 +123,9 @@ class BusinessRules {
     var t = tenantId.trim();
     var otherList = others.where((b) => b.id != businessId).toList();
     if (t.length > 128) return (error: 'Tenant id is too long', warning: null);
+    if (t.isNotEmpty && !tenantIdPattern.hasMatch(t)) {
+      return (error: 'Letters, digits and hyphens only, as shown in Identity Platform > Tenants', warning: null);
+    }
     if (t.isNotEmpty) {
       var clash = otherList.where((b) => b.profile.tenantId == t);
       if (clash.isNotEmpty) {

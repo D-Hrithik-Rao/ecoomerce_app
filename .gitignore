@@ -38,8 +38,8 @@ app.*.symbols
 app.*.map.json
 
 # Built apps (per-business builds land in build/outputs; never commit copies).
-# "Babli Fashions.apk" is still tracked from before: remove it with
-# git rm --cached "Babli Fashions.apk" in a coordinator commit.
+# "Babli Fashions.apk" was untracked with git rm --cached (the file stays on disk);
+# it is still in older commits: purge history before publishing the repo.
 *.apk
 *.aab
 *.ipa

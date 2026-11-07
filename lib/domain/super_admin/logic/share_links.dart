@@ -37,8 +37,11 @@ class ShareLinks {
       '',
       key,
       '',
-      'Open the $businessName app, sign up or sign in, then choose "Admin? Activate with key" and enter this key.',
-      if (boundEmail.isNotEmpty) 'The key works only for the account $boundEmail.',
+      'Open the $businessName app and, on the sign-in screen, tap "Admin? Activate with key". '
+        'Enter this key with your email and a password (your existing password if you already shop there). '
+        'If you are already signed in, sign out first.',
+      if (boundEmail.isNotEmpty)
+        'The key works only for the account $boundEmail, once you confirm that address with the link the app emails you.',
       if (expiresAt != null) 'It can be used once and expires on ${_date(expiresAt)}.',
       '',
       'Keep it private. - $platformName',

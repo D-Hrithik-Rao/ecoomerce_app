@@ -182,8 +182,12 @@ class _AmcTabState extends State<AmcTab> {
       stream: _periods,
       builder: (context, periods) {
         var current = AmcLogic.currentPeriod<AmcPeriod>(periods, endDate: (p) => p.endDate, startDate: (p) => p.startDate);
-        var state = current == null ? 'none' : AmcLogic.state(current.endDate, today, windowDays: _window);
-        var left = current == null ? null : AmcLogic.daysLeft(current.endDate, today);
+        // Reminders run against the date the AMC is valid through: an unpaid
+        // renewal does not count until it is paid (AmcLogic.coveredUntil).
+        var validUntil = AmcLogic.coveredUntil<AmcPeriod>(periods,
+          endDate: (p) => p.endDate, startDate: (p) => p.startDate, isPaid: (p) => p.paymentStatus == 'paid');
+        var state = current == null ? 'none' : AmcLogic.state(validUntil, today, windowDays: _window);
+        var left = current == null ? null : AmcLogic.daysLeft(validUntil, today);
         return SaPageBody(
           children: [
             AdminSection(
@@ -196,8 +200,10 @@ class _AmcTabState extends State<AmcTab> {
                     const SaHint('No AMC period yet. Create the first period below.')
                   else ...[
                     AdminInfoRow(label: 'Period', value: '${_d(current.startDate)} – ${_d(current.endDate)}'),
+                    if (validUntil != null && validUntil != current.endDate)
+                      AdminInfoRow(label: 'Valid through', value: _d(validUntil)),
                     AdminInfoRow(
-                      label: 'Ends',
+                      label: validUntil == current.endDate ? 'Ends' : 'Cover ends',
                       value: left == null ? '—' : left < 0 ? '${-left} days ago' : left == 0 ? 'Today' : 'In $left days',
                     ),
                     AdminInfoRow(label: 'Amount', value: AdminFormat.currency(current.amount)),

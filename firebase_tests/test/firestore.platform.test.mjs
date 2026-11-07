@@ -10,6 +10,9 @@
 // Run with `npm test` (starts and stops the emulators) from firebase_tests/.
 
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
 import {
   Timestamp,
@@ -36,6 +39,7 @@ import {
   KEYS,
   ORDER,
   PAST,
+  ROOT,
   TENANT,
   UID,
   auditEntry,
@@ -91,6 +95,24 @@ const ADMIN = { babli: ['adminA'], acme: ['adminB'] };
 const SHOPPER = { babli: 'shopperA', acme: 'shopperB' };
 const SHOPPER_UID = { babli: UID.alice, acme: UID.carol };
 const ORDER_OF = { babli: ORDER.placed, acme: ORDER.carol };
+
+/** test/fixtures/rules/admin_key_activation_batch.json (shared with the Dart tests). */
+const ACTIVATION_FIXTURE = JSON.parse(readFileSync(path.join(ROOT, 'test', 'fixtures', 'rules', 'admin_key_activation_batch.json'), 'utf8'));
+
+/** The fixture's writes with its placeholders filled in (fresh copies). */
+function activationWrites({ bid, uid, keyId, email }) {
+  const fill = (value) => {
+    if (value === '<serverTimestamp>') return serverTimestamp();
+    if (typeof value === 'string') {
+      return value.replaceAll('<bid>', bid).replaceAll('<uid>', uid).replaceAll('<keyId>', keyId).replaceAll('<email>', email)
+        .replaceAll('<auto>', randomUUID().replaceAll('-', '').slice(0, 20));
+    }
+    if (Array.isArray(value)) return value.map(fill);
+    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, fill(v)]));
+    return value;
+  };
+  return ACTIVATION_FIXTURE.writes.map((w) => ({ op: w.op, path: fill(w.path), data: fill(w.data) }));
+}
 
 let unique = 0;
 const nextId = (prefix) => `${prefix}${(unique += 1)}`;
@@ -224,6 +246,7 @@ describe('firestore.rules: multi-business behaviour', function () {
     Object.assign(db, contexts(testEnv));
     const ctx = (uid, options = {}) => testEnv.authenticatedContext(uid, tokenFor(uid, options)).firestore();
     db.newbie = ctx(UID.newbie);
+    db.newbieVerified = testEnv.authenticatedContext(UID.newbie, { ...tokenFor(UID.newbie), email_verified: true }).firestore();
     db.alice = db.shopperA;
     db.admin = db.adminA;
     db.admin2 = ctx(UID.admin2);
@@ -261,35 +284,49 @@ describe('firestore.rules: multi-business behaviour', function () {
   // ---------------------------------------------------------------------------
 
   /**
-   * The activation batch of MULTI_BUSINESS_SPEC.md 0: key used, role admin,
-   * Admins record, audit entry. `parts` leaves steps out; overrides tamper.
+   * The activation batch of MULTI_BUSINESS_SPEC.md 0, built from the shared
+   * fixture test/fixtures/rules/admin_key_activation_batch.json (the Dart
+   * test pins the real app batch to the same file, so the two can not
+   * drift): key used, role admin, Admins record, audit entry. `parts` leaves
+   * steps out (fixture order: key, user, admins, audit); overrides tamper.
    */
   function activate(fs, {
     bid = BIZ.babli, uid, key, proof, keyId, email, parts = ['key', 'user', 'admins', 'audit'],
-    keyUpdate = {}, admin = {},
+    keyUpdate = {}, admin = {}, audit = {},
   }) {
-    const id = keyId ?? keyHash(key);
+    const normalised = key === undefined ? ACTIVATION_FIXTURE.proof : normaliseKey(key);
+    const id = keyId ?? keyHash(normalised);
+    const mail = email ?? `${uid}@example.com`;
+    const writes = activationWrites({ bid, uid, keyId: id, email: mail });
+    const [keyWrite, userWrite, adminsWrite, auditWrite] = writes;
+    keyWrite.data = { ...keyWrite.data, proof: proof ?? normalised, ...keyUpdate };
+    adminsWrite.data = { ...adminsWrite.data, ...admin };
+    auditWrite.data = { ...auditWrite.data, details: { ...auditWrite.data.details, keyLast4: normalised.slice(-4) }, ...audit };
     const batch = writeBatch(fs);
-    if (parts.includes('key')) {
-      batch.update(doc(fs, bp(bid, `AdminKeys/${id}`)), {
-        status: 'used', usedBy: uid, usedAt: serverTimestamp(), proof: proof ?? normaliseKey(key), ...keyUpdate,
-      });
-    }
-    if (parts.includes('user')) batch.update(doc(fs, bp(bid, `Users/${uid}`)), { role: 'admin' });
-    if (parts.includes('userMerge')) batch.set(doc(fs, bp(bid, `Users/${uid}`)), { role: 'admin' }, { merge: true });
-    if (parts.includes('admins')) {
-      batch.set(doc(fs, bp(bid, `Admins/${uid}`)), {
-        uid, email: email ?? `${uid}@example.com`, name: 'New Admin', keyId: id,
-        activatedAt: serverTimestamp(), status: 'active', ...admin,
-      });
-    }
-    if (parts.includes('audit')) {
-      batch.set(doc(collection(fs, bp(bid, 'AuditLog'))), auditEntry(uid, 'admin', {
-        action: 'admin.activate', businessId: bid, target: { type: 'adminKey', id },
-      }));
-    }
+    const apply = (w) => (w.op === 'update' ? batch.update(doc(fs, w.path), w.data) : batch.set(doc(fs, w.path), w.data));
+    if (parts.includes('key')) apply(keyWrite);
+    if (parts.includes('user')) apply(userWrite);
+    if (parts.includes('userMerge')) batch.set(doc(fs, userWrite.path), userWrite.data, { merge: true });
+    if (parts.includes('admins')) apply(adminsWrite);
+    if (parts.includes('audit')) apply(auditWrite);
     return batch.commit();
   }
+
+  it('the shared activation fixture is the four-write batch of spec 0.1, and works verbatim', async function () {
+    assert.deepEqual(ACTIVATION_FIXTURE.writes.map((w) => [w.op, w.path]), [
+      ['update', 'Businesses/<bid>/AdminKeys/<keyId>'],
+      ['update', 'Businesses/<bid>/Users/<uid>'],
+      ['set', 'Businesses/<bid>/Admins/<uid>'],
+      ['set', 'Businesses/<bid>/AuditLog/<auto>'],
+    ]);
+    assert.equal(keyHash(ACTIVATION_FIXTURE.proof), keyHash(KEYS.valid));
+    const batch = writeBatch(db.newbie);
+    for (const w of activationWrites({ bid: BIZ.babli, uid: UID.newbie, keyId: keyHash(ACTIVATION_FIXTURE.proof), email: `${UID.newbie}@example.com` })) {
+      if (w.op === 'update') batch.update(doc(db.newbie, w.path), w.data);
+      else batch.set(doc(db.newbie, w.path), w.data);
+    }
+    await allowed(batch.commit());
+  });
 
   describe('Admin key activation (one batch)', function () {
     it('allows a valid key: key used, role admin, Admins record and audit entry in one batch', async function () {
@@ -334,9 +371,10 @@ describe('firestore.rules: multi-business behaviour', function () {
       await denied(activate(db.newbie, { uid: UID.newbie, key: KEYS.revoked }));
     });
 
-    it('allows an email-bound key for its email; denies it for another email', async function () {
+    it('allows an email-bound key for its verified email; denies it for another email or an unverified one', async function () {
       await denied(activate(db.alice, { uid: UID.alice, key: KEYS.bound }));
-      await allowed(activate(db.newbie, { uid: UID.newbie, key: KEYS.bound }));
+      await denied(activate(db.newbie, { uid: UID.newbie, key: KEYS.bound }));      // email_verified missing
+      await allowed(activate(db.newbieVerified, { uid: UID.newbie, key: KEYS.bound }));
     });
 
     it('allows an acme key for an acme shopper in the acme tenant', async function () {
@@ -729,10 +767,12 @@ describe('firestore.rules: multi-business behaviour', function () {
   describe('Audit logs are append-only', function () {
     const auditCol = (fs, bid = BIZ.babli) => collection(fs, bp(bid, 'AuditLog'));
 
-    it('allows an admin entry (actorRole admin) and a Super Admin entry (actorRole superAdmin)', async function () {
-      await allowed(addDoc(auditCol(db.admin), auditEntry(UID.admin, 'admin', { action: 'product.update', businessId: BIZ.babli })));
-      await allowed(addDoc(auditCol(db.admin), auditEntry(UID.admin, 'admin')));   // businessId optional
+    it('allows a Super Admin entry (actorRole superAdmin); an admin entry only inside key activation (rules-sec-09)', async function () {
       await allowed(addDoc(auditCol(db.sa), auditEntry(UID.sa, 'superAdmin', { businessId: BIZ.babli })));
+      await allowed(addDoc(auditCol(db.sa), auditEntry(UID.sa, 'superAdmin')));    // businessId optional
+      await denied(addDoc(auditCol(db.admin), auditEntry(UID.admin, 'admin', { action: 'product.update', businessId: BIZ.babli })));
+      await denied(addDoc(auditCol(db.admin), auditEntry(UID.admin, 'admin')));
+      await allowed(activate(db.newbie, { uid: UID.newbie, key: KEYS.valid }));    // carries the admin.activate entry
     });
 
     for (const [name, fs, entry] of [
@@ -775,12 +815,16 @@ describe('firestore.rules: multi-business behaviour', function () {
   // ---------------------------------------------------------------------------
   describe('Businesses/{bid}, Public/profile and Settings/store', function () {
     const NEW = 'newco';
-    function createBusiness(fs, { bid = NEW, tenantId = 'newco-t3', biz = {}, profile = {}, withProfile = true } = {}) {
+    // A non-empty tenant id is claimed with Tenants/{tenantId} {businessId}
+    // in the same batch (rules-sec-03); mapping: null leaves it out.
+    function createBusiness(fs, { bid = NEW, tenantId = 'newco-t3', biz = {}, profile = {}, withProfile = true, mapping } = {}) {
       const batch = writeBatch(fs);
       batch.set(doc(fs, `Businesses/${bid}`), businessDoc(bid, tenantId, {
         createdAt: serverTimestamp(), createdBy: UID.sa, ...stamp(UID.sa), ...biz,
       }));
       if (withProfile) batch.set(doc(fs, bp(bid, 'Public/profile')), publicProfile(bid, { ...stamp(UID.sa), ...profile }));
+      const claim = mapping === undefined ? (tenantId ? { businessId: bid } : null) : mapping;
+      if (claim) batch.set(doc(fs, `Tenants/${tenantId}`), claim);
       return batch.commit();
     }
 
@@ -890,14 +934,17 @@ describe('firestore.rules: multi-business behaviour', function () {
       createdAt: serverTimestamp(), createdBy: UID.sa, ...stamp(UID.sa), ...overrides,
     });
 
+    // The counter names the payment it was bumped for (lastPayment, rules-sec-06).
     function recordPayment(fs, { bid = BIZ.babli, receiptNo = 'AMC/26-27/0005', counter = { next: 6 }, counterId = 'receipt_26-27', payment = {}, bump = true, createCounter = false } = {}) {
       const batch = writeBatch(fs);
+      const paymentRef = doc(collection(fs, bp(bid, 'AmcPayments')));
       if (bump) {
         const ref = doc(fs, `PlatformCounters/${counterId}`);
-        if (createCounter) batch.set(ref, counter);
-        else batch.update(ref, counter);
+        const data = { lastPayment: paymentRef.path, ...counter };
+        if (createCounter) batch.set(ref, data);
+        else batch.update(ref, data);
       }
-      batch.set(doc(collection(fs, bp(bid, 'AmcPayments'))), {
+      batch.set(paymentRef, {
         periodId: 'p2026', amount: 5000, mode: 'upi', reference: 'UPI 42', receivedAt: Timestamp.now(),
         receiptNo, recordedBy: UID.sa, createdAt: serverTimestamp(), ...payment,
       });
@@ -961,13 +1008,14 @@ describe('firestore.rules: multi-business behaviour', function () {
       await denied(recordPayment(db.admin, { payment: { recordedBy: UID.admin } }));
     });
 
-    it('PlatformCounters: Super Admin reads and bumps by exactly 1; nobody else', async function () {
+    it('PlatformCounters: Super Admin reads and bumps by exactly 1 with a payment; nobody else', async function () {
       await allowed(getDoc(doc(db.sa, 'PlatformCounters/receipt_26-27')));
-      // Known gap (rules-sec-06, deferred): a bump without a payment is still
-      // accepted; see the knownGap tests below.
-      await allowed(updateDoc(doc(db.sa, 'PlatformCounters/receipt_26-27'), { next: 6 }));
-      await denied(updateDoc(doc(db.sa, 'PlatformCounters/receipt_26-27'), { next: 8 }));
-      await denied(updateDoc(doc(db.sa, 'PlatformCounters/receipt_26-27'), { next: 5 }));
+      // A bump on its own is refused (rules-sec-06); see the payment tests.
+      await denied(updateDoc(doc(db.sa, 'PlatformCounters/receipt_26-27'), { next: 6 }));
+      await denied(recordPayment(db.sa, { counter: { next: 7 }, receiptNo: 'AMC/26-27/0006' }));
+      await denied(recordPayment(db.sa, { counter: { next: 5 }, receiptNo: 'AMC/26-27/0004' }));
+      await denied(recordPayment(db.sa, { counter: { next: 6, extra: 1 } }));
+      await allowed(recordPayment(db.sa, { counter: { next: 6 } }));
       await denied(setDoc(doc(db.sa, 'PlatformCounters/other'), { next: 1 }));
       await denied(deleteDoc(doc(db.sa, 'PlatformCounters/receipt_26-27')));
       await denied(getDoc(doc(db.admin, 'PlatformCounters/receipt_26-27')));
@@ -1021,11 +1069,20 @@ describe('firestore.rules: multi-business behaviour', function () {
       await denied(deleteDoc(doc(db.sa, 'IntegrationCatalog/cod')));
     });
 
-    it('Tenants: no client access at all, not even the Super Admin', async function () {
-      await denied(getDoc(doc(db.sa, 'Tenants/_default')));
+    it('Tenants: the Super Admin gets one mapping; nobody lists, changes or deletes one, or creates a stray one', async function () {
+      await allowed(getDoc(doc(db.sa, 'Tenants/_default')));
+      await allowed(getDoc(doc(db.sa, 'Tenants/unknown-t1')));
       await denied(getDocs(collection(db.sa, 'Tenants')));
-      await denied(setDoc(doc(db.sa, 'Tenants/x-t1'), { businessId: 'x' }));
       await denied(getDoc(doc(db.adminB, `Tenants/${TENANT.acme}`)));
+      await denied(getDoc(doc(db.saInactive, 'Tenants/_default')));
+      // A mapping without the business that claims it in the same batch.
+      await denied(setDoc(doc(db.sa, 'Tenants/x-t1'), { businessId: 'xco' }));
+      await denied(setDoc(doc(db.sa, 'Tenants/x-t1'), { businessId: BIZ.acme }));
+      // Create-once: no overwrite, no delete, not even to the same business.
+      await denied(setDoc(doc(db.sa, `Tenants/${TENANT.acme}`), { businessId: BIZ.acme }));
+      await denied(updateDoc(doc(db.sa, `Tenants/${TENANT.acme}`), { businessId: BIZ.babli }));
+      await denied(deleteDoc(doc(db.sa, `Tenants/${TENANT.acme}`)));
+      await denied(deleteDoc(doc(db.sa, 'Tenants/_default')));
     });
 
     it('PlatformAdmins: own record readable, Super Admin lists, nobody writes', async function () {
@@ -1059,11 +1116,12 @@ describe('firestore.rules: multi-business behaviour', function () {
   });
 
   // ---------------------------------------------------------------------------
-  //  Review findings (multi-business v1 review). `knownGap` tests describe the
-  //  wanted behaviour of findings whose fix needs app changes (deferred); they
-  //  are pending unless RULES_KNOWN_GAPS=1 is set, and then they fail.
+  //  Review findings (multi-business v1 review). Every former `knownGap`
+  //  (rules-sec-03, -04, -06) is now a normal test. For a future gap whose
+  //  fix needs app changes, declare
+  //    const knownGap = process.env.RULES_KNOWN_GAPS ? it : it.skip;
+  //  so it stays pending unless RULES_KNOWN_GAPS=1 is set.
   // ---------------------------------------------------------------------------
-  const knownGap = process.env.RULES_KNOWN_GAPS ? it : it.skip;
 
   describe('rules-sec-02: a Super Admin account is never an admin of the project-pool business', function () {
     beforeEach(async function () {
@@ -1115,8 +1173,8 @@ describe('firestore.rules: multi-business behaviour', function () {
     });
   });
 
-  describe('rules-sec-04: email-bound licence keys need a verified email (deferred: app must verify first)', function () {
-    knownGap('denies a bound key for an unverified token carrying the bound email', async function () {
+  describe('rules-sec-04: email-bound licence keys need a verified email', function () {
+    it('denies a bound key for an unverified token carrying the bound email', async function () {
       const unverified = testEnv.authenticatedContext(UID.newbie, { email: `${UID.newbie}@example.com`, email_verified: false }).firestore();
       await denied(activate(unverified, { uid: UID.newbie, key: KEYS.bound }));
     });
@@ -1127,54 +1185,90 @@ describe('firestore.rules: multi-business behaviour', function () {
     });
   });
 
-  describe('rules-sec-03: two businesses can not share a tool-mapped tenant', function () {
-    function createBusiness(fs, bid, tenantId) {
+  describe('rules-sec-03: a tenant belongs to one business (Tenants/{tenantId}, create-once)', function () {
+    // claim: write Tenants/{tenantId} {businessId: bid} in the batch, as the
+    // Super Admin app does when the mapping does not exist yet.
+    function createBusiness(fs, bid, tenantId, { claim = true } = {}) {
       const batch = writeBatch(fs);
       batch.set(doc(fs, `Businesses/${bid}`), businessDoc(bid, tenantId, { createdAt: serverTimestamp(), createdBy: UID.sa, ...stamp(UID.sa) }));
       batch.set(doc(fs, bp(bid, 'Public/profile')), publicProfile(bid, stamp(UID.sa)));
+      if (claim) batch.set(doc(fs, `Tenants/${tenantId}`), { businessId: bid });
+      return batch.commit();
+    }
+    function moveTenant(fs, bid, tenantId, { claim = true } = {}) {
+      const batch = writeBatch(fs);
+      batch.update(doc(fs, `Businesses/${bid}`), { tenantId, ...stamp(UID.sa) });
+      if (claim) batch.set(doc(fs, `Tenants/${tenantId}`), { businessId: bid });
       return batch.commit();
     }
 
     it("denies creating a business with acme's tenant (Tenants/acme-t1 names acme)", async function () {
+      await denied(createBusiness(db.sa, 'newco', TENANT.acme, { claim: false }));
       await denied(createBusiness(db.sa, 'newco', TENANT.acme));
     });
 
     it("denies moving babli, or a new business, onto acme's tenant", async function () {
-      await denied(updateDoc(doc(db.sa, `Businesses/${BIZ.babli}`), { tenantId: TENANT.acme, ...stamp(UID.sa) }));
+      await denied(moveTenant(db.sa, BIZ.babli, TENANT.acme, { claim: false }));
+      await denied(moveTenant(db.sa, BIZ.babli, TENANT.acme));
       await allowed(createBusiness(db.sa, 'newco', 'newco-t3'));
-      await denied(updateDoc(doc(db.sa, 'Businesses/newco'), { tenantId: TENANT.acme, ...stamp(UID.sa) }));
+      await denied(moveTenant(db.sa, 'newco', TENANT.acme, { claim: false }));
     });
 
-    it('denies the tenant id _default (the project-pool mapping) for another business', async function () {
+    it('denies the tenant id _default (the project-pool mapping) or a malformed tenant id', async function () {
+      await denied(createBusiness(db.sa, 'newco', '_default', { claim: false }));
       await denied(createBusiness(db.sa, 'newco', '_default'));
+      await denied(createBusiness(db.sa, 'newco', 'bad tenant', { claim: false }));
     });
 
-    it('allows a tenant mapped to the same business, and an unmapped (console-pasted) tenant', async function () {
+    it('allows a tenant mapped to the same business by the tool (no write needed)', async function () {
       await asRoot((root) => setDoc(doc(root, 'Tenants/newco-t9'), { businessId: 'newco' }));
-      await allowed(createBusiness(db.sa, 'newco', 'newco-t9'));
+      await allowed(createBusiness(db.sa, 'newco', 'newco-t9', { claim: false }));
+    });
+
+    it('allows a console-pasted tenant only together with its mapping in the same batch', async function () {
+      await denied(createBusiness(db.sa, 'other', 'console-t5', { claim: false }));
       await allowed(createBusiness(db.sa, 'other', 'console-t5'));
+      await allowed(asRoot(async (root) => assert.deepEqual((await getDoc(doc(root, 'Tenants/console-t5'))).data(), { businessId: 'other' })));
+    });
+
+    it('allows a tenant id change that claims the new tenant; the old mapping stays with the business', async function () {
+      await denied(moveTenant(db.sa, BIZ.acme, 'acme-t2', { claim: false }));
+      await allowed(moveTenant(db.sa, BIZ.acme, 'acme-t2'));
+      await allowed(moveTenant(db.sa, BIZ.acme, TENANT.acme, { claim: false }));     // back to its own mapping
+      await denied(createBusiness(db.sa, 'newco', 'acme-t2'));
+    });
+
+    it('denies a mapping that names another business than the one claiming the tenant', async function () {
+      const batch = writeBatch(db.sa);
+      batch.set(doc(db.sa, 'Businesses/newco'), businessDoc('newco', 'newco-t7', { createdAt: serverTimestamp(), createdBy: UID.sa, ...stamp(UID.sa) }));
+      batch.set(doc(db.sa, bp('newco', 'Public/profile')), publicProfile('newco', stamp(UID.sa)));
+      batch.set(doc(db.sa, 'Tenants/newco-t7'), { businessId: BIZ.acme });
+      await denied(batch.commit());
     });
 
     it('lets acme keep its own tenant on other updates', async function () {
       await allowed(updateDoc(doc(db.sa, `Businesses/${BIZ.acme}`), { name: 'Acme Two', ...stamp(UID.sa) }));
     });
 
-    knownGap('denies a second business on an unmapped tenant another business already uses', async function () {
+    it('denies a second business on a console-pasted tenant another business already claimed', async function () {
       await allowed(createBusiness(db.sa, 'newco', 'console-t5'));
       await denied(createBusiness(db.sa, 'other', 'console-t5'));
+      await denied(createBusiness(db.sa, 'other', 'console-t5', { claim: false }));
     });
   });
 
   describe('rules-sec-06: receipt numbers have no gaps or duplicates', function () {
-    function paymentBatch(fs, receipts, { counter = { next: 6 }, bid = BIZ.babli } = {}) {
+    // The counter's lastPayment names the FIRST payment of the batch.
+    function paymentBatch(fs, receipts, { counter = { next: 6 }, bid = BIZ.babli, lastPayment } = {}) {
       const batch = writeBatch(fs);
-      batch.update(doc(fs, 'PlatformCounters/receipt_26-27'), counter);
-      for (const receiptNo of receipts) {
-        batch.set(doc(collection(fs, bp(bid, 'AmcPayments'))), {
+      const refs = receipts.map(() => doc(collection(fs, bp(bid, 'AmcPayments'))));
+      batch.update(doc(fs, 'PlatformCounters/receipt_26-27'), { lastPayment: lastPayment ?? refs[0]?.path ?? '', ...counter });
+      receipts.forEach((receiptNo, i) => {
+        batch.set(refs[i], {
           periodId: 'p2026', amount: 5000, mode: 'upi', reference: 'UPI 42', receivedAt: Timestamp.now(),
           receiptNo, recordedBy: UID.sa, createdAt: serverTimestamp(),
         });
-      }
+      });
       return batch.commit();
     }
 
@@ -1188,13 +1282,20 @@ describe('firestore.rules: multi-business behaviour', function () {
       await allowed(paymentBatch(db.sa, ['AMC/26-27/0005']));
     });
 
-    knownGap('denies two payments sharing one counter bump (duplicate receipt)', async function () {
+    it('denies two payments sharing one counter bump (duplicate receipt)', async function () {
       await denied(paymentBatch(db.sa, ['AMC/26-27/0005', 'AMC/26-27/0005']));
     });
 
-    knownGap('denies bumping the counter without a payment (gap)', async function () {
+    it('denies bumping the counter without a payment (gap)', async function () {
       await denied(updateDoc(doc(db.sa, 'PlatformCounters/receipt_26-27'), { next: 6 }));
       await denied(setDoc(doc(db.sa, 'PlatformCounters/receipt_28-29'), { next: 2 }));
+      await denied(paymentBatch(db.sa, [], { lastPayment: B('AmcPayments/pay1') }));                 // an old payment
+      await denied(updateDoc(doc(db.sa, 'PlatformCounters/receipt_26-27'), { next: 6, lastPayment: B('AmcPayments/nothing') }));
+    });
+
+    it('denies a counter bump that names a payment of another financial year or number', async function () {
+      await denied(paymentBatch(db.sa, ['AMC/27-28/0005']));
+      await denied(paymentBatch(db.sa, ['AMC/26-27/0007']));
     });
   });
 
@@ -1236,39 +1337,106 @@ describe('firestore.rules: multi-business behaviour', function () {
     });
   });
 
-  describe('rules-sec-09: admin audit entries stay small', function () {
-    const adminEntry = (details, overrides = {}) => addDoc(collection(db.admin, B('AuditLog')),
-      auditEntry(UID.admin, 'admin', { businessId: BIZ.babli, details, ...overrides }));
+  describe('rules-sec-09: admins write only small entries, each inside the change it records (activation here)', function () {
+    const adminEntry = (fs, uid, details, overrides = {}) => addDoc(collection(fs, B('AuditLog')),
+      auditEntry(uid, 'admin', { action: 'admin.activate', businessId: BIZ.babli, target: { type: 'admin', id: uid }, details, ...overrides }));
+    const details = (uid) => ({ keyLast4: 'TPRA', email: `${uid}@example.com` });
 
-    it("allows the activation entry's details {keyLast4, email} and 2000 characters of text in all", async function () {
-      await allowed(adminEntry({ keyLast4: 'TPRA', email: `${UID.admin}@example.com` }, { action: 'admin.activate', target: { type: 'admin', id: UID.admin } }));
-      await allowed(adminEntry({ a: 'x'.repeat(1000), b: 'y'.repeat(1000) }));
-      await allowed(adminEntry({}));
+    it('allows the activation batch with its entry {keyLast4, email}', async function () {
+      await allowed(activate(db.newbie, { uid: UID.newbie, key: KEYS.valid }));
     });
 
-    it('denies admin details over 2000 characters, or with huge key names', async function () {
-      await denied(adminEntry({ x: 'x'.repeat(2001) }));
-      await denied(adminEntry({ x: 'x'.repeat(900 * 1024) }));
-      await denied(adminEntry({ ['k'.repeat(1001)]: 'v' }));
+    it('denies an admin appending entries outside the activation batch, even the activation entry itself', async function () {
+      await denied(adminEntry(db.admin, UID.admin, details(UID.admin)));
+      await denied(adminEntry(db.admin, UID.admin, {}));
+      await denied(adminEntry(db.admin, UID.admin, { note: 'x' }, { action: 'product.update' }));
+      // A just-activated admin can not keep appending afterwards.
+      await allowed(activate(db.newbie, { uid: UID.newbie, key: KEYS.valid }));
+      await denied(adminEntry(db.newbie, UID.newbie, details(UID.newbie)));
     });
 
-    it('denies admin details with a nested map or list value', async function () {
-      await denied(adminEntry({ blob: { inner: 'x'.repeat(5000) } }));
-      await denied(adminEntry({ blob: ['x'.repeat(100)] }));
+    it('denies another action, other details keys, or oversized details in the activation batch', async function () {
+      await denied(activate(db.newbie, { uid: UID.newbie, key: KEYS.valid, audit: { action: 'product.update' } }));
+      await denied(activate(db.newbie, { uid: UID.newbie, key: KEYS.valid, audit: { details: { keyLast4: 'TPRA', email: 'a@b.c', note: 'x' } } }));
+      await denied(activate(db.newbie, { uid: UID.newbie, key: KEYS.valid, audit: { details: { keyLast4: 'TPRA', email: 'x'.repeat(2001) } } }));
+      await denied(activate(db.newbie, { uid: UID.newbie, key: KEYS.valid, audit: { details: { keyLast4: { blob: 'x' }, email: 'a@b.c' } } }));
+      await denied(activate(db.newbie, { uid: UID.newbie, key: KEYS.valid, audit: { details: { keyLast4: ['x'], email: 'a@b.c' } } }));
+      await allowed(activate(db.newbie, { uid: UID.newbie, key: KEYS.valid, audit: { details: { email: 'a@b.c' } } }));
     });
 
-    it('allows number values (counted by their printed length)', async function () {
-      await allowed(adminEntry({ count: 3, note: 'x'.repeat(1990) }));
-      await denied(adminEntry({ count: 1234567890, note: 'x'.repeat(1995) }));
-    });
-
-    it('applies the same limit while the business is locked; Super Admin entries are not limited', async function () {
+    it('denies admin entries while the business is locked; Super Admin entries are allowed and not limited', async function () {
       await lockBusiness(BIZ.babli, 'admin');
-      await allowed(adminEntry({ note: 'locked' }));
-      await denied(adminEntry({ x: 'x'.repeat(5000) }));
+      await denied(adminEntry(db.admin, UID.admin, details(UID.admin)));
       await allowed(addDoc(collection(db.sa, B('AuditLog')), auditEntry(UID.sa, 'superAdmin', {
         businessId: BIZ.babli, details: { amount: 5000, receiptNo: 'AMC/26-27/0005', note: 'n'.repeat(5000) },
       })));
+    });
+  });
+
+  // The store app's audited admin saves, replayed exactly as
+  // lib/data/business/repository/admin_settings_repository_impl.dart writes them.
+  describe('Store app: Settings/store and integration saves carry their admin audit entry', function () {
+    const auditDoc = (uid, action, target, details, bid = BIZ.babli) => ({
+      action, actorUid: uid, actorRole: 'admin', businessId: bid, target, details, createdAt: serverTimestamp(),
+    });
+    function saveStoreSettings(fs, { uid = UID.admin, bid = BIZ.babli, settings = {}, details, withSettings = true, entry = {} } = {}) {
+      const s = { shippingFee: 49, freeShippingAbove: null, contactEmail: 'shop@babli.example', contactPhone: '', ...settings };
+      const batch = writeBatch(fs);
+      if (withSettings) batch.set(doc(fs, bp(bid, 'Settings/store')), { ...s, updatedAt: serverTimestamp(), updatedBy: uid });
+      batch.set(doc(collection(fs, bp(bid, 'AuditLog'))), {
+        ...auditDoc(uid, 'settings.store.update', { type: 'settings', id: 'store' },
+          details ?? { shippingFee: String(s.shippingFee), freeShippingAbove: s.freeShippingAbove == null ? '' : String(s.freeShippingAbove) }, bid),
+        ...entry,
+      });
+      return batch.commit();
+    }
+    function saveIntegration(fs, { uid = UID.admin, bid = BIZ.babli, providerId = 'cod', enabled = true, settings = { extraCharge: 40, maxOrderValue: null }, details, auditProvider, withUpdate = true, entry = {} } = {}) {
+      const batch = writeBatch(fs);
+      if (withUpdate) {
+        batch.update(doc(fs, bp(bid, `Integrations/${providerId}`)), {
+          enabled, settings, status: enabled ? 'on' : 'off', updatedAt: serverTimestamp(), updatedBy: uid,
+        });
+      }
+      batch.set(doc(collection(fs, bp(bid, 'AuditLog'))), {
+        ...auditDoc(uid, 'integration.update', { type: 'integration', id: auditProvider ?? providerId },
+          details ?? { enabled: enabled ? 'true' : 'false', extraCharge: '40', maxOrderValue: '' }, bid),
+        ...entry,
+      });
+      return batch.commit();
+    }
+
+    it('allows the exact store-settings batch and the exact COD batch', async function () {
+      await allowed(saveStoreSettings(db.admin));
+      await allowed(saveStoreSettings(db.admin, { settings: { shippingFee: 0, freeShippingAbove: 999.5 } }));
+      await allowed(saveIntegration(db.admin));
+      await allowed(saveIntegration(db.admin, { enabled: false, details: { enabled: 'false', extraCharge: '0', maxOrderValue: '5000' }, settings: { extraCharge: 0, maxOrderValue: 5000 } }));
+      await allowed(saveIntegration(db.adminB, { uid: UID.acmeAdmin, bid: BIZ.acme }));
+    });
+
+    it('denies the entry without the write it records, or naming another document', async function () {
+      await denied(saveStoreSettings(db.admin, { withSettings: false }));
+      await denied(saveIntegration(db.admin, { withUpdate: false }));
+      await denied(saveIntegration(db.admin, { auditProvider: 'razorpay' }));
+      await denied(saveStoreSettings(db.admin, { entry: { target: { type: 'settings', id: 'other' } } }));
+      await denied(saveIntegration(db.admin, { entry: { target: { type: 'settings', id: 'cod' } } }));
+      await denied(saveStoreSettings(db.admin, { entry: { action: 'integration.update' } }));
+    });
+
+    it('denies non-text, long or extra details', async function () {
+      await denied(saveStoreSettings(db.admin, { details: { shippingFee: 49, freeShippingAbove: '' } }));
+      await denied(saveStoreSettings(db.admin, { details: { shippingFee: '49', freeShippingAbove: '', note: 'x' } }));
+      await denied(saveStoreSettings(db.admin, { details: { shippingFee: 'x'.repeat(65) } }));
+      await denied(saveIntegration(db.admin, { details: { enabled: 'yes', extraCharge: '40', maxOrderValue: '' } }));
+      await denied(saveIntegration(db.admin, { details: { enabled: 'true', extraCharge: { v: 40 }, maxOrderValue: '' } }));
+      await denied(saveIntegration(db.admin, { details: { enabled: 'true', apiKey: 'secret' } }));
+    });
+
+    it('denies these entries from a shopper, another business admin, or while the business is locked', async function () {
+      await denied(saveStoreSettings(db.alice, { uid: UID.alice }));
+      await denied(saveStoreSettings(db.adminB, { uid: UID.acmeAdmin }));
+      await lockBusiness(BIZ.babli, 'admin');
+      await denied(saveStoreSettings(db.admin));
+      await denied(saveIntegration(db.admin));
     });
   });
 

@@ -39,27 +39,27 @@ describe('set-admin.js before any Firebase call', () => {
   });
 
   test('usage errors exit with 2', async () => {
-    for (const args of [[], ['--email', 'a@b.co'], ['--project', PROJECT], ['--project', PROJECT, '--email', 'a@b.co', '--bogus']]) {
+    for (const args of [[], ['--email', 'a@b.co', '--legacy'], ['--project', PROJECT], ['--project', PROJECT, '--email', 'a@b.co', '--bogus']]) {
       const result = await runCli(args, { env: offlineEnv() });
       assert.equal(result.code, 2, `${args.join(' ')}\n${result.output}`);
     }
   });
 
   test('a password argument is refused (exit 2) and not echoed', async () => {
-    const result = await runCli(['--project', PROJECT, '--email', 'a@b.co', '--create', '--password', 'Cmd-Line-Secret-1'], { env: offlineEnv() });
+    const result = await runCli(['--project', PROJECT, '--email', 'a@b.co', '--create', '--legacy', '--password', 'Cmd-Line-Secret-1'], { env: offlineEnv() });
     assert.equal(result.code, 2);
     assert.match(result.stderr, /Passwords are never accepted on the command line/);
     assert.doesNotMatch(result.output, /Cmd-Line-Secret-1/);
   });
 
   test('only one emulator variable set: refused (exit 2)', async () => {
-    const result = await runCli(['--project', PROJECT, '--email', 'a@b.co'], { env: offlineEnv({ FIRESTORE_EMULATOR_HOST: '127.0.0.1:8480' }) });
+    const result = await runCli(['--project', PROJECT, '--email', 'a@b.co', '--legacy'], { env: offlineEnv({ FIRESTORE_EMULATOR_HOST: '127.0.0.1:8480' }) });
     assert.equal(result.code, 2);
     assert.match(result.stderr, /FIREBASE_AUTH_EMULATOR_HOST is not/);
   });
 
   test('no credentials: exit 4 with instructions', async () => {
-    const result = await runCli(['--project', PROJECT, '--email', 'a@b.co'], { env: offlineEnv() });
+    const result = await runCli(['--project', PROJECT, '--email', 'a@b.co', '--legacy'], { env: offlineEnv() });
     assert.equal(result.code, 4, result.output);
     assert.match(result.stderr, /No credentials found/);
     assert.match(result.stderr, /GOOGLE_APPLICATION_CREDENTIALS/);
@@ -79,7 +79,7 @@ describe('set-admin.js before any Firebase call', () => {
     const dir = makeTempDir();
     tempDirs.push(dir);
     const broken = writeFile(dir, 'service-account-broken.json', `{"type":"service_account","private_key":"-----BEGIN PRIVATE KEY-----\\n${FAKE_KEY_BODY}`);
-    const result = await runCli(['--project', PROJECT, '--email', 'a@b.co'], { env: offlineEnv({ GOOGLE_APPLICATION_CREDENTIALS: broken }) });
+    const result = await runCli(['--project', PROJECT, '--email', 'a@b.co', '--legacy'], { env: offlineEnv({ GOOGLE_APPLICATION_CREDENTIALS: broken }) });
     assert.equal(result.code, 4);
     assert.match(result.stderr, /is not valid JSON/);
     assert.doesNotMatch(result.output, new RegExp(FAKE_KEY_BODY));
@@ -87,7 +87,7 @@ describe('set-admin.js before any Firebase call', () => {
   });
 
   test('a key from another project: exit 3, nothing done, the key is never printed', async () => {
-    for (const args of [['--email', 'a@b.co'], ['--email', 'a@b.co', '--revoke'], ['--email', 'a@b.co', '--create'], ['--list']]) {
+    for (const args of [['--email', 'a@b.co', '--legacy'], ['--email', 'a@b.co', '--revoke'], ['--email', 'a@b.co', '--create', '--legacy'], ['--list']]) {
       const result = await runCli(['--project', PROJECT, ...args], {
         env: offlineEnv({ GOOGLE_APPLICATION_CREDENTIALS: keyOutsideProject('demo-other-project') }),
       });
@@ -99,7 +99,7 @@ describe('set-admin.js before any Firebase call', () => {
   });
 
   test('a key for the right project that cannot sign: passes the project checks, then exit 4 without leaving the machine', async () => {
-    const result = await runCli(['--project', PROJECT, '--email', 'a@b.co'], {
+    const result = await runCli(['--project', PROJECT, '--email', 'a@b.co', '--legacy'], {
       env: offlineEnv({ GOOGLE_APPLICATION_CREDENTIALS: keyOutsideProject(PROJECT) }),
     });
     assert.equal(result.code, 4, result.output);
@@ -110,7 +110,7 @@ describe('set-admin.js before any Firebase call', () => {
   });
 
   test('GOOGLE_CLOUD_PROJECT naming another project: exit 3', async () => {
-    const result = await runCli(['--project', PROJECT, '--email', 'a@b.co'], {
+    const result = await runCli(['--project', PROJECT, '--email', 'a@b.co', '--legacy'], {
       env: offlineEnv({ GOOGLE_APPLICATION_CREDENTIALS: keyOutsideProject(PROJECT), GOOGLE_CLOUD_PROJECT: 'demo-somewhere-else' }),
     });
     assert.equal(result.code, 3);
@@ -123,7 +123,7 @@ describe('set-admin.js before any Firebase call', () => {
     const userCredentials = writeFile(dir, 'adc.json', JSON.stringify({
       type: 'authorized_user', client_id: 'fake', client_secret: 'fake-secret-value', refresh_token: 'fake-refresh-value',
     }));
-    const result = await runCli(['--project', PROJECT, '--email', 'a@b.co'], { env: offlineEnv({ GOOGLE_APPLICATION_CREDENTIALS: userCredentials }) });
+    const result = await runCli(['--project', PROJECT, '--email', 'a@b.co', '--legacy'], { env: offlineEnv({ GOOGLE_APPLICATION_CREDENTIALS: userCredentials }) });
     assert.equal(result.code, 3);
     assert.match(result.stderr, /not tied to one project/);
     assert.match(result.stderr, /\$env:GOOGLE_CLOUD_PROJECT = "demo-babli-admin"/);
@@ -134,7 +134,7 @@ describe('set-admin.js before any Firebase call', () => {
     const dir = makeTempDirInsideProject();
     tempDirs.push(dir);
     const key = writeFile(dir, 'service-account-test.json', fakeServiceAccountJson('demo-other-project'));
-    const result = await runCli(['--project', PROJECT, '--email', 'a@b.co'], { env: offlineEnv({ GOOGLE_APPLICATION_CREDENTIALS: key }) });
+    const result = await runCli(['--project', PROJECT, '--email', 'a@b.co', '--legacy'], { env: offlineEnv({ GOOGLE_APPLICATION_CREDENTIALS: key }) });
     assert.equal(result.code, 3, 'still refused: the key is from another project');
     assert.match(result.stderr, /WARNING: The credentials file .* is stored in an unsafe place/);
     assert.match(result.stderr, new RegExp(`inside the project folder ${projectRoot.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}`));

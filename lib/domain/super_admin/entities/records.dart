@@ -1,3 +1,4 @@
+import '../../business/entities/branding.dart';
 import 'map_read.dart';
 
 /// `Businesses/{bid}/AdminKeys/{hash}`. The plain key is never stored.
@@ -312,14 +313,14 @@ class PlatformBranding {
     'privacyUrl': privacyUrl,
   };
 
-  /// "© {copyrightText} · Powered by {platformName}". A copyright text that
-  /// already starts with © is not given a second one; [poweredByText], when
-  /// set, replaces the "Powered by" part.
-  String get footer {
-    var copyright = copyrightText.trim().replaceFirst(RegExp(r'^©\s*'), '');
-    var powered = poweredByText.trim().isNotEmpty ? poweredByText.trim() : 'Powered by $platformName';
-    return copyright.isEmpty ? powered : '© $copyright · $powered';
-  }
+  /// "© {copyrightText} · Powered by {platformName}", composed exactly like
+  /// the store apps' footer (BrandingEntity.composeFooter), so the preview
+  /// shows what shoppers see.
+  String get footer => BrandingEntity.composeFooter(
+    copyrightText: copyrightText,
+    poweredByText: poweredByText,
+    platformName: platformName,
+  );
 }
 
 /// `PlatformSettings/defaults` (Super Admin only).

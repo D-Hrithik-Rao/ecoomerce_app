@@ -17,7 +17,7 @@ function usageError(argv) {
 
 describe('parseCliArgs', () => {
   test('grant is the default command', () => {
-    assert.deepEqual(parseCliArgs(['--project', 'hrecom-cf66a', '--email', 'You@Example.com']), {
+    assert.deepEqual(parseCliArgs(['--project', 'hrecom-cf66a', '--email', 'You@Example.com', '--legacy']), {
       help: false,
       mode: 'grant',
       project: 'hrecom-cf66a',
@@ -26,12 +26,13 @@ describe('parseCliArgs', () => {
       dryRun: false,
       force: false,
       json: false,
+      legacy: true,
       debug: false,
     });
   });
 
   test('accepts --name=value and every command', () => {
-    assert.equal(parseCliArgs(['--project=demo-babli-admin', '--email=a@b.co', '--create']).mode, 'create');
+    assert.equal(parseCliArgs(['--project=demo-babli-admin', '--email=a@b.co', '--create', '--legacy']).mode, 'create');
     const revoke = parseCliArgs(['--project', 'demo-babli-admin', '--uid', 'abcDEF123', '--revoke', '--force', '--dry-run']);
     assert.equal(revoke.mode, 'revoke');
     assert.equal(revoke.uid, 'abcDEF123');
@@ -40,6 +41,23 @@ describe('parseCliArgs', () => {
     const list = parseCliArgs(['--project', 'demo-babli-admin', '--list', '--json']);
     assert.equal(list.mode, 'list');
     assert.equal(list.json, true);
+  });
+
+  test('grant and --create need --legacy (v1 ignores the claim and the root role)', () => {
+    for (const argv of [['--email', 'a@b.co'], ['--email', 'a@b.co', '--create'], ['--uid', 'abc', '--dry-run']]) {
+      try {
+        parseCliArgs(['--project', 'hrecom-cf66a', ...argv]);
+        assert.fail('expected a refusal');
+      } catch (error) {
+        assert.ok(error instanceof CliError);
+        assert.equal(error.exitCode, ExitCode.REFUSED);
+        assert.match(error.message, /would NOT become a business admin/);
+        assert.match(error.hint, /licence key/);
+      }
+    }
+    // --list and --revoke stay available without it.
+    assert.equal(parseCliArgs(['--project', 'hrecom-cf66a', '--list']).mode, 'list');
+    assert.equal(parseCliArgs(['--project', 'hrecom-cf66a', '--email', 'a@b.co', '--revoke']).mode, 'revoke');
   });
 
   test('--help and -h', () => {
@@ -101,7 +119,7 @@ describe('parseCliArgs', () => {
   test('a value option given twice is refused', () => {
     assert.match(usageError(['--project', 'hrecom-cf66a', '--project', 'demo-other-1', '--email', 'a@b.co']).message, /--project was given more than once/);
     assert.match(usageError(['--project', 'hrecom-cf66a', '--email', 'a@b.co', '--email=c@d.co']).message, /--email was given more than once/);
-    assert.equal(parseCliArgs(['--project', 'hrecom-cf66a', '--email', 'a@b.co', '--dry-run', '--dry-run']).dryRun, true);
+    assert.equal(parseCliArgs(['--project', 'hrecom-cf66a', '--email', 'a@b.co', '--dry-run', '--dry-run', '--legacy']).dryRun, true);
   });
 
   test('email and uid are validated', () => {

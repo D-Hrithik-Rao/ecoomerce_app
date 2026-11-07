@@ -1,15 +1,15 @@
 #!/usr/bin/env node
-// Babli Fashions: make the first store admin (and later add, remove or list
-// admins) with the Firebase Admin SDK.
+// Babli Fashions: LEGACY single-store admins (custom claim `admin: true` AND
+// root Users/{uid}.role == 'admin') with the Firebase Admin SDK.
 //
-//   node set-admin.js --project hrecom-cf66a --email you@example.com            grant
-//   node set-admin.js --project hrecom-cf66a --email you@example.com --create   create + grant
-//   node set-admin.js --project hrecom-cf66a --email you@example.com --revoke   remove
-//   node set-admin.js --project hrecom-cf66a --list                             list
+//   node set-admin.js --project hrecom-cf66a --list                                       list (read-only)
+//   node set-admin.js --project hrecom-cf66a --email you@example.com --revoke             remove
+//   node set-admin.js --project hrecom-cf66a --email you@example.com --legacy             grant (pre-v1 app only)
+//   node set-admin.js --project hrecom-cf66a --email you@example.com --create --legacy    create + grant (pre-v1 only)
 //
-// Admin = custom claim `admin: true` AND Users/{uid}.role == 'admin' (both are
-// required by firestore.rules). See README.md for the full Windows walkthrough,
-// credentials handling and exit codes; node set-admin.js --help for a summary.
+// The multi-business app (v1) ignores both: business admins come from licence
+// keys (Super Admin app) or tool/migrate_tenant --admin-email, so grant and
+// --create refuse without --legacy. See README.md.
 
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

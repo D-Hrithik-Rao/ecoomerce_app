@@ -76,20 +76,43 @@ describe('super-admin', () => {
     assert.match(again.stdout, /already an active Super Admin/);
   });
 
-  test('grant refuses an admin of the project-pool business; a shopper profile only warns (tools-5)', async () => {
+  test('grant refuses an admin of the project-pool business; a shopper profile needs --force (tools-5)', async () => {
     const owner = await auth.createUser({ email: 'owner@example.com', password: 'Owner-Pass-123' });
     await db.doc('Tenants/_default').set({ businessId: 'babli' });
     await db.doc(`Businesses/babli/Users/${owner.uid}`).set({ firstName: 'Asha', email: 'owner@example.com', role: 'admin' });
     const refused = await admin('super-admin', 'grant', 'owner@example.com');
     assert.equal(refused.code, 6, refused.output);
-    assert.match(refused.stderr, /admin of business "babli"/);
+    assert.match(refused.stderr, /an admin of business "babli"/);
+    assert.match(refused.stderr, /locked out of the babli app/);
     assert.equal(await platformAdmin(owner.uid), null, 'nothing written');
+    const forced = await admin('super-admin', 'grant', 'owner@example.com', '--force');
+    assert.equal(forced.code, 6, 'an admin is refused even with --force');
 
     await db.doc(`Businesses/babli/Users/${owner.uid}`).update({ role: '' });
-    const granted = await admin('super-admin', 'grant', 'owner@example.com');
+    const shopper = await admin('super-admin', 'grant', 'owner@example.com');
+    assert.equal(shopper.code, 6, shopper.output);
+    assert.match(shopper.stderr, /can no longer shop there/);
+    assert.doesNotMatch(shopper.output, /It works/);
+    assert.equal(await platformAdmin(owner.uid), null, 'nothing written');
+
+    const granted = await admin('super-admin', 'grant', 'owner@example.com', '--force');
     assert.equal(granted.code, 0, granted.output);
-    assert.match(granted.stderr, /shopper profile/);
+    assert.match(granted.stderr, /can no longer use the babli app/);
     assert.equal((await platformAdmin(owner.uid)).active, true);
+  });
+
+  test('grant refuses a legacy store admin (root Users role or admin claim) who would be migrated as the Babli admin', async () => {
+    const legacy = await auth.createUser({ email: 'legacy@example.com', password: 'Legacy-Pass-123' });
+    await db.doc(`Users/${legacy.uid}`).set({ firstName: 'Old', email: 'legacy@example.com', role: 'admin' });
+    const byRole = await admin('super-admin', 'grant', 'legacy@example.com', '--force');
+    assert.equal(byRole.code, 6, byRole.output);
+    assert.match(byRole.stderr, /legacy store admin/);
+
+    const claimOnly = await auth.createUser({ email: 'claim@example.com', password: 'Claim-Pass-123' });
+    await auth.setCustomUserClaims(claimOnly.uid, { admin: true });
+    const byClaim = await admin('super-admin', 'grant', 'claim@example.com', '--force');
+    assert.equal(byClaim.code, 6, byClaim.output);
+    assert.equal(await platformAdmin(claimOnly.uid), null);
   });
 
   test('revoke refuses the last active Super Admin, then works once there is another', async () => {

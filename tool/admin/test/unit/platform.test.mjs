@@ -122,7 +122,8 @@ describe('platform arguments', () => {
     refuse(['super-admin', 'promote', 'a@b.co', ...base], /needs one of/);
     refuse(['super-admin', 'list', 'a@b.co', ...base], /takes no email/);
     refuse(['super-admin', 'list', ...base, '--dry-run'], /never changes anything/);
-    refuse(['super-admin', 'grant', 'a@b.co', ...base, '--force'], /--force only works/);
+    refuse(['super-admin', 'revoke', 'a@b.co', ...base, '--force'], /--force only works/);
+    assert.equal(parsePlatformArgs(['super-admin', 'grant', 'a@b.co', ...base, '--force']).force, true);
     refuse(['tenant', 'create', 'Acme', ...base], /not a valid business id/);
     refuse(['tenant', 'create', ...base], /needs the business id/);
     refuse(['seed', ...base], /needs --business/);

@@ -14,7 +14,7 @@ export const PLATFORM_COMMANDS = Object.freeze(['super-admin', 'tenant', 'seed']
 export const PLATFORM_USAGE_TEXT = `Platform tools (multi-business, free Spark plan): Super Admins, tenants, demo seed.
 
 Usage
-  node admin.js super-admin grant <email>  --project <id> [--dry-run]   make a project-level account the Super Admin
+  node admin.js super-admin grant <email>  --project <id> [--dry-run] [--force]   make a project-level account the Super Admin
   node admin.js super-admin revoke <email> --project <id> [--dry-run]   remove a Super Admin (never the last active one)
   node admin.js super-admin list           --project <id> [--json]
   node admin.js tenant create <businessId> --project <id> [--dry-run] [--force]
@@ -24,7 +24,8 @@ Usage
 Options
   --project <id>     REQUIRED. The Firebase project; the tool refuses credentials of another project.
   --dry-run          Show what would change; change nothing.
-  --force            tenant create: also move a business that uses the project pool (tenantId '') to the
+  --force            super-admin grant: accept that an account with a Babli shopper profile can no longer
+                     use the Babli app. tenant create: also move a business that uses the project pool (tenantId '') to the
                      new tenant. seed: overwrite demo documents that differ.
   --business <bid>   seed: the business id (lower-case, 3-30 letters, digits, hyphens).
   --tenant-id <id>   seed: the Identity Platform tenant of the business ('' = project pool, babli only).
@@ -32,8 +33,8 @@ Options
   --json             list commands: print JSON.
   --debug            Print stack traces for errors (secrets are still masked).
 
-The legacy single-store commands (--email, --revoke, --list without a subcommand) still work;
-run node set-admin.js --help for them.`;
+The legacy single-store commands (--list, --revoke; grant and --create only with --legacy, because
+v1 ignores the admin claim) are described by node set-admin.js --help.`;
 
 const OPTIONS = {
   project: { type: 'string' },
@@ -126,7 +127,7 @@ export function parsePlatformArgs(argv) {
   const allowLive = Boolean(values['allow-live']);
   if (action === 'list' && dryRun) throw usageError('list never changes anything, so --dry-run is not needed.');
   if (json && action !== 'list') throw usageError('--json only works with the list commands.');
-  if (force && !(mode === 'tenant create' || mode === 'seed')) throw usageError('--force only works with tenant create and seed.');
+  if (force && !(mode === 'tenant create' || mode === 'seed' || mode === 'super-admin grant')) throw usageError('--force only works with super-admin grant, tenant create and seed.');
   if (allowLive && mode !== 'seed') throw usageError('--allow-live only works with seed.');
   if ((values.business !== undefined || values['tenant-id'] !== undefined) && mode !== 'seed') {
     throw usageError('--business and --tenant-id only work with seed.');

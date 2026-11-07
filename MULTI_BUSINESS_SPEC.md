@@ -19,11 +19,11 @@ The owner has no Blaze budget. **v1 must run entirely on the Spark plan.** One S
 - `actorUid == request.auth.uid`
 - timestamps equal to `request.time`
 
-The exceptions are tool-only documents (`PlatformAdmins`, `Tenants`).
+The exceptions: `PlatformAdmins` is tool-only; `Tenants/{tenantId}` is written by the tool or, create-once, by the Super Admin app (see Tenants below).
 
 **Local tools for privileged jobs.** `tool/admin` uses the Admin SDK on the Super Admin's PC to:
 - create the Super Admin (`PlatformAdmins/{uid}`)
-- create a business tenant, or the Super Admin creates it in the Google Cloud console and pastes the `tenantId` into the Super Admin app
+- create a business tenant (`tenant create` also writes `Tenants/{tenantId}`), or the Super Admin creates it in the Google Cloud console and pastes the `tenantId` into the Super Admin app, which writes the mapping itself
 - migrate Babli
 
 **Roles come from documents; no custom claims are needed.**
@@ -38,14 +38,18 @@ The exceptions are tool-only documents (`PlatformAdmins`, `Tenants`).
 - Spark allows 2 more tenants, so **at most 3 businesses with separate accounts** until Blaze.
 - The Super Admin app warns when a business has no tenantId and the `''` slot is taken.
 - `Tenants/_default` (written by the tool, create-once) reserves the `''` slot for `babli`.
+- `Tenants/{tenantId}` = `{businessId}` maps a tenant to exactly one business. The Super Admin app writes it (create-once, never changed or deleted by any client) in the same batch as a create business or a tenantId change, unless the tool already wrote it for that business. The rules require it: a business can only take a non-empty tenantId that `Tenants/{tenantId}` names it for after the write. The Super Admin may `get` one mapping (to explain a clash), never list.
 
 **Admin key activation is enforced by rules.**
 - The Super Admin app generates the key, computes `sha256` hex of the normalised key in Dart, and writes `Businesses/{bid}/AdminKeys/{hashHex}` (the doc id is the hash). The key is shown once and never stored in plain text by the Super Admin.
 - Activation is **one batched write** by the signed-in user, who must be in the business tenant and have their own `Users` profile:
-  1. **Update `AdminKeys/{hashHex}`:** `status` `unused`→`used`, `usedBy = uid`, `usedAt = request.time`, `proof = normalisedKey`. Rules check `hashing.sha256(proof).toHexString() == keyId` (verify the exact function names and case in the emulator), not expired, and `boundEmail` empty or equal to the lower-cased token email.
+  1. **Update `AdminKeys/{hashHex}`:** `status` `unused`→`used`, `usedBy = uid`, `usedAt = request.time`, `proof = normalisedKey`. Rules check `hashing.sha256(proof).toHexString() == keyId` (verify the exact function names and case in the emulator), not expired, and `boundEmail` empty, or equal to the lower-cased token email **with `email_verified == true` in the token** (anyone can sign up with someone else's address; only its owner can verify it). For a bound key the store app therefore sends the verification email first, and commits the batch only after `user.reload()` and a refreshed ID token show the email verified.
   2. **Update the user's own `Users` doc** `role` → `'admin'`, allowed only if `getAfter(AdminKeys/{hash})` shows it used by this uid.
   3. **Create `Admins/{uid}`.**
-  4. **Write an `AuditLog` entry.**
+  4. **Write an `AuditLog` entry** (`admin.activate`, allowed only in this batch).
+- Before the batch the store app checks the key (exists, unused, not expired, bound email), that the store is not locked and that the account is not a Super Admin; only then does it write the account's signup `Users` profile if it is missing, so a refused activation leaves no profile behind.
+- A bound key: the app sends the verification email, and commits the batch only after `user.reload()` and `getIdToken(true)` show `emailVerified == true` (the rules check the token's `email_verified`).
+- The shared fixture `test/fixtures/rules/admin_key_activation_batch.json` pins the exact batch; the Dart test and the rules emulator tests both use it.
 - 80-bit keys make guessing infeasible, so no rate limit is needed.
 
 **Removing an admin.** The Super Admin sets the user's `role` to `''` and `Admins/{uid}.status = 'removed'`. The rules allow the Super Admin to change only those fields, and only for a user who has an `Admins` doc. The change takes effect immediately.
@@ -57,16 +61,19 @@ The exceptions are tool-only documents (`PlatformAdmins`, `Tenants`).
   - the initial `orderStatus` timeline
   - `createdAt == request.time`
 - Rules validate all of these. There is no price audit in v1.
+- Checkout reads the fee documents (`Settings/store`, `Integrations/cod`) first and **refuses the order** (with a retry message) when they can't be read; it never stores default fees as the real charges.
+- The admin dashboard counts orders by the stored `status` (`count()` aggregates). When some orders lack a valid `status` (legacy orders), it falls back to reading all orders and resolving each stage with `OrderStageFlow.resolve`. `tool/migrate_tenant` stamps `status` on migrated orders with the same logic.
 
 **AMC**
 - The Super Admin app writes `AmcPeriods`, `AmcPayments`, the receipt counter (a transaction on `PlatformCounters`), and the `amc` summary on the business doc.
+- The `amc` summary: `currentPeriodId`/`paymentStatus` = the period with the latest end date (what the admin pays next, so a renewal's payment link shows at once); `endDate` = the date the AMC is **valid through**: the latest end date among the paid periods and the first period, so an unpaid renewal does not move the reminders a year ahead; `windowDays` = the Super Admin's expiring window (max of `reminderDaysBefore`), mirrored because admins can not read `PlatformSettings/defaults`. Saving the defaults updates `amc.windowDays` on every business (best effort).
 - Reminders are **computed in the apps**: expiring and expired lists on the Super Admin dashboard, and the banner in the admin app. A Super Admin "Send reminder" button opens email or WhatsApp with pre-filled text (`url_launcher`).
 - **Payment link:** the Super Admin creates it in the Razorpay dashboard and pastes the URL into the period (`paymentLinkUrl`). The admin sees "Pay now", and the Super Admin marks it paid by hand.
 - No `MailQueue`, `Reminders`, `WebhookEvents`, `PlatformStats` or `Stats` docs in v1. The Super Admin sees no shopper or order totals.
 
 **Shopper accounts.** Admins set `accountStatus` (`active`, `restricted`, `disabled`) through the rules, as the existing fallback already does. Disabling or deleting at the Auth level needs `FUNCTIONS_ENABLED`.
 
-**Audit.** Client-written, append-only `AuditLog` and `PlatformAuditLog` entries, validated by the rules (no update or delete).
+**Audit.** Client-written, append-only `AuditLog` and `PlatformAuditLog` entries, validated by the rules (no update or delete). Super Admin entries for every Super Admin action. Admins write an entry only inside the batch of the change it records: key activation (`admin.activate`), store settings saves (`settings.store.update`) and integration saves (`integration.update`); a new admin action needs a rules change.
 
 **Images.** Cloudinary only, in folder `businesses/{bid}/…`. `storage.rules` is updated but unused on Spark.
 
@@ -102,10 +109,11 @@ The exceptions are tool-only documents (`PlatformAdmins`, `Tenants`).
 1. Update `AdminKeys/{hash}` with `{status:'used', usedBy, usedAt: serverTimestamp(), proof: normalisedKey}`.
 2. Update `Users/{uid}` with `{role:'admin'}`.
 3. Set `Admins/{uid}` to `{uid, email (= token email), name, keyId, activatedAt: serverTimestamp(), status:'active'}`.
-4. Optionally add an AuditLog entry.
+4. Optionally add an AuditLog entry: exactly `{action: 'admin.activate', actorUid, actorRole: 'admin', businessId, target, details {keyLast4, email}, createdAt}`. The rules allow this entry only in this batch (the key named by the caller's `Admins` record is consumed by it).
 
 Key details:
 - Doc id = **lower-case** sha256 hex of the normalised key (upper case, no dashes or spaces).
+- A key with a `boundEmail` needs `request.auth.token.email_verified == true` (and the same email, lower-cased). Unbound keys do not.
 - Signed-in tenant users may `get` a key doc by its hash, to explain "used" or "expired". Only the Super Admin may list keys.
 - A Super Admin can't activate a key in the project pool.
 - A project-pool account with any `PlatformAdmins/{uid}` record (active or revoked) is never an admin, even when its `Users` role is `'admin'` (for example a migrated legacy Babli admin who is also the Super Admin). Use a separate account for each role.
@@ -117,16 +125,20 @@ Key details:
 
 **Lock**
 - Any business create, or any change to `status`/`lockMode`, must write `Public/profile` in the same batch with the same `status`/`lockMode`.
-- All admin writes need the business to be active. Audit entries are still allowed while it's locked.
+- All admin writes need the business to be active. Super Admin audit entries are still allowed while it's locked; admin entries ride on admin writes (activation, settings, integrations), which all need an active business.
 
-**Tenant id `''`** is allowed only when `Tenants/_default.businessId == bid`. A non-empty tenant id is refused when `Tenants/{tenantId}` exists and names another business. (Console-pasted tenants have no mapping; the Super Admin app checks those against its business list.)
+**Tenant id `''`** is allowed only when `Tenants/_default.businessId == bid`. A non-empty tenant id (letters, digits, `-`; never `_default`) is allowed on create or change only when `Tenants/{tenantId}.businessId == bid` after the write: the Super Admin app sets `Tenants/{tenantId}` to exactly `{businessId}` in the same batch when it does not exist yet (the rules allow that create only for the business that takes the tenant in that batch). Mappings are create-once: no client update or delete. An unchanged tenantId is always accepted (businesses created before this rule).
 
-**Audit entry:** `{action, actorUid, actorRole ('admin'|'superAdmin'), businessId?, target {type, id}, details (map ≤30 keys), createdAt: serverTimestamp()}`. Append-only. When `actorRole == 'admin'`, `details` may not hold map or list values, its text and number values may have at most 2000 characters together, and its key names at most 1000 characters together.
+**Audit entry:** `{action, actorUid, actorRole ('admin'|'superAdmin'), businessId?, target {type, id}, details (map ≤30 keys), createdAt: serverTimestamp()}`. Append-only. When `actorRole == 'admin'` (no map or list values, text and number values of at most 2000 characters together, key names at most 1000), only:
+- `admin.activate`, `details` within `{keyLast4, email}`, in the key-activation batch;
+- `settings.store.update`, `target {type: 'settings', id: 'store'}`, `details` within `{shippingFee, freeShippingAbove}` as text (e.g. `'49'`, `''`), in the batch that writes `Settings/store` (stamped by the caller now);
+- `integration.update`, `target {type: 'integration', id: providerId}`, `details` within `{enabled ('true'|'false'), extraCharge, maxOrderValue}` as text, in the batch that writes `Integrations/{providerId}`.
 
 **Integrations:** `status` must equal `enabled ? 'on' : 'off'`.
 
 **Receipts**
 - `receiptNo` = `AMC/{fy}/NNNN`, written in the same transaction that moves `PlatformCounters/receipt_{fy}.next` from N to N+1.
+- The counter is exactly `{next, lastPayment}` with `lastPayment = 'Businesses/{bid}/AmcPayments/{paymentId}'`: the payment created in that same transaction, holding receipt N. The rules check both ways, so a bump without a payment (a gap) and two payments sharing one bump (a duplicate) are refused.
 - For a new financial year, create the counter with `next: 2` and use receipt `0001`. The rules refuse any other starting value.
 
 **Access rules**
@@ -197,7 +209,7 @@ Notation:
 | `MailQueue/{id}` | `to: string[], subject, text, html?, businessId?, status ('pending'\|'sent'\|'skipped'\|'error'), error?, createdAt, sentAt?, expireAt` | Fn | none |
 | `WebhookEvents/{provider}_{eventId}` | `receivedAt, type, businessId?, expireAt` | Fn | none |
 | `PlatformAuditLog/{id}` | `action, actorUid, actorRole ('superAdmin'\|'admin'\|'system'), businessId?, target {type, id}, details (map, no secrets), createdAt` | Fn | SA |
-| `PlatformCounters/receipt_{fy}` | `next: number` (fy like `26-27`) | Fn | none |
+| `PlatformCounters/receipt_{fy}` | `next: number, lastPayment: 'Businesses/{bid}/AmcPayments/{id}'` (fy like `26-27`; see §0.1 Receipts) | Fn | none |
 | `PlatformStats/summary` | `businessCount, activeCount, lockedCount, expiringIn30, expiredCount, collectedThisMonth, collectedThisFy, outstanding, updatedAt` | Fn | SA |
 | `Ages/{id}` | unchanged (global) | console | public |
 
@@ -205,7 +217,7 @@ Notation:
 
 | Path | Fields | Write | Read |
 |---|---|---|---|
-| `Businesses/{bid}` | `businessId, name, legalName, gstin, contact {name, email, phone}, address {line1, line2, city, state, stateCode, pin}, branding {logoUrl, primaryColor}, tenantId, appIds {android}, status ('active'\|'locked'), lockMode ('admin'\|'all'\|''), lockReason, amc {currentPeriodId, endDate (YYYY-MM-DD), paymentStatus ('unpaid'\|'partial'\|'paid'\|''), state ('ok'\|'expiring'\|'expired'\|'none')}, createdAt, createdBy, updatedAt, updatedBy` | Fn | admins of bid, SA |
+| `Businesses/{bid}` | `businessId, name, legalName, gstin, contact {name, email, phone}, address {line1, line2, city, state, stateCode, pin}, branding {logoUrl, primaryColor}, tenantId, appIds {android}, status ('active'\|'locked'), lockMode ('admin'\|'all'\|''), lockReason, amc {currentPeriodId, endDate (YYYY-MM-DD), paymentStatus ('unpaid'\|'partial'\|'paid'\|''), state ('ok'\|'expiring'\|'expired'\|'none'), windowDays? (0-366, see §0 AMC)}, createdAt, createdBy, updatedAt, updatedBy` | Fn | admins of bid, SA |
 | `Businesses/{bid}/Public/profile` | `name, logoUrl, primaryColor, status, lockMode, supportEmail, supportPhone` (Fn mirrors it from the business doc) | Fn | **public** (read at app startup, before sign-in) |
 | `Businesses/{bid}/Settings/store` | `shippingFee (≥0, default 99), freeShippingAbove (number ≥0 or null), contactEmail, contactPhone, updatedAt, updatedBy` | admins of bid (validated; stamped) | public |
 | `Businesses/{bid}/Users/{uid}` | **Same fields and validators as today's `Users/{uid}`** (firstName, lastName, email, gender, age, image, userId, role, accountStatus, statusReason, updatedAt, updatedBy) | user (signup or own profile), admins (validated), Fn (`role`, `accountStatus: 'deleted'`) | user, admins of bid |
@@ -345,8 +357,8 @@ function isSuperAdmin()  { return request.auth != null && request.auth.token.get
 
 **Store app branding**
 - `lib/common/bloc/branding/branding_cubit.dart` loads `PlatformSettings/branding`, `Businesses/{bid}/Public/profile` and `Settings/store`.
-- If they can't be read, it falls back to the bundled Babli assets, so offline and test runs still work.
-- Shows `© copyrightText · Powered by platformName` on the splash, the login screen, Settings → About, and the admin dashboard.
+- If they can't be read, it uses the last branding it read (cached on the device). Without that, only the **Babli build** falls back to the bundled Babli logo and name; any other build shows `APP_NAME` (the `--dart-define` from `tool/build_business`, i.e. the business's `appName`) or "This store", with a neutral icon, and never Babli's name or logo.
+- Shows `© copyrightText · Powered by platformName` on the splash, the login screen, Settings → About, and the admin dashboard, composed by `BrandingEntity.composeFooter` (the Super Admin's footer preview uses the same function).
 
 **Super Admin app**
 - Entry point: `lib/main_super_admin.dart`.
@@ -361,7 +373,7 @@ function isSuperAdmin()  { return request.auth != null && request.auth.token.get
 - `lib/presentation/auth/pages/activate_admin_key.dart`.
 
 **Builds**
-- `tool/build_business/`: a script plus a per-business config (`businesses/<bid>.json`: `businessId, tenantId, appName, androidApplicationId`). It passes `--dart-define` values and Gradle properties `ORG_GRADLE_PROJECT_appId` and `ORG_GRADLE_PROJECT_appName`.
+- `tool/build_business/`: a script plus a per-business config (`businesses/<bid>.json`: `businessId, tenantId, appName, androidApplicationId`). It passes `--dart-define` values (`BUSINESS_ID`, `TENANT_ID`, `APP_NAME`) and Gradle properties `ORG_GRADLE_PROJECT_appId` and `ORG_GRADLE_PROJECT_appName`, keeps each output as `build/outputs/<bid>-<mode>.apk|aab` (`--aab` for Play app bundles), and lays `businesses/<bid>/res/**` over the shared Android resources for that build only. Release signing with an upload key (`android/key.properties`) still needs the `build.gradle.kts` signing config (see its README).
 - `android/app/build.gradle.kts` reads `project.findProperty("appId") ?: "com.hr.com"` and the `appName` manifest placeholder (default `Babli Fashions`). **Plain `flutter build apk` must behave exactly as today.**
 
 ## 7. Engineering rules for every implementer
