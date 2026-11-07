@@ -20,6 +20,11 @@ export interface BusinessInfo {
 export interface BusinessAdminGuardDeps {
   /** `businessId` of `Tenants/{tenantKey}`; null/undefined when there is no mapping. */
   getTenantBusiness(tenantKey: string): Promise<unknown>;
+  /**
+   * Ids of the businesses whose `tenantId` equals [tenantId] (a real tenant,
+   * never ''); at most two are needed to tell "exactly one" from "ambiguous".
+   */
+  findBusinessesByTenant(tenantId: string): Promise<string[]>;
   /** `Businesses/{bid}`; null when it does not exist. */
   getBusiness(businessId: string): Promise<BusinessInfo | null>;
   /** `role` of `Businesses/{bid}/Users/{uid}`; undefined when the profile does not exist. */
@@ -83,12 +88,38 @@ export function businessStatus(business: BusinessInfo): unknown {
   return business.status === undefined ? 'active' : business.status;
 }
 
+/** The business of a token tenant (see createBusinessAdminGuard); throws permission-denied when there is none. */
+async function resolveBusiness(
+  deps: BusinessAdminGuardDeps,
+  tenantId: string,
+): Promise<{ bid: string; business: BusinessInfo }> {
+  const mapped = await deps.getTenantBusiness(tenantKey(tenantId));
+  if (typeof mapped === 'string' && mapped.length > 0) {
+    const business = await deps.getBusiness(mapped);
+    if (business && business.tenantId === tenantId) return { bid: mapped, business };
+  }
+  if (tenantId !== '') {
+    const found = await deps.findBusinessesByTenant(tenantId);
+    if (found.length === 1 && typeof found[0] === 'string' && found[0].length > 0) {
+      const business = await deps.getBusiness(found[0]);
+      if (business && business.tenantId === tenantId) return { bid: found[0], business };
+    }
+  }
+  throw new HttpsError('permission-denied', MESSAGES.onlyAdmins);
+}
+
 /**
  * Builds assertBusinessAdmin (MULTI_BUSINESS_SPEC.md §0 and §5). Roles come
  * from documents, as in firestore.rules (Spark mode; custom claims are
  * ignored). The caller is an admin of business `bid` when:
- * - `bid` is `Tenants/{token tenant or _default}.businessId` (never taken
- *   from the request data);
+ * - `bid` comes from the token's tenant, never from the request data:
+ *   `Tenants/{token tenant or _default}.businessId` when that mapping names
+ *   a business whose tenantId is the token's tenant. Otherwise, for a real
+ *   tenant only, the single business whose `tenantId` is the token's tenant
+ *   (the Super Admin app writes only Businesses/{bid}.tenantId, for example
+ *   for a tenant made in the Google Cloud console, and Tenants/* is
+ *   tool-only). No match or several matches are refused. The project pool
+ *   ('') always needs Tenants/_default, as in firestore.rules;
  * - `Businesses/{bid}.tenantId` equals the token's tenant;
  * - `Businesses/{bid}/Users/{uid}.role == 'admin'`;
  * - the account, re-read from the business's Auth pool, exists, is enabled
@@ -105,10 +136,7 @@ export function createBusinessAdminGuard(deps: BusinessAdminGuardDeps) {
       throw new HttpsError('unauthenticated', MESSAGES.signIn);
     }
     const tenantId = tenantOfToken(auth.token);
-    const bid = await deps.getTenantBusiness(tenantKey(tenantId));
-    if (typeof bid !== 'string' || bid.length === 0) throw new HttpsError('permission-denied', MESSAGES.onlyAdmins);
-    const business = await deps.getBusiness(bid);
-    if (!business || business.tenantId !== tenantId) throw new HttpsError('permission-denied', MESSAGES.onlyAdmins);
+    const { bid, business } = await resolveBusiness(deps, tenantId);
 
     const [account, role] = await Promise.all([deps.getAccount(tenantId, auth.uid), deps.getProfileRole(bid, auth.uid)]);
     const failure = checkCallerAccount(account, auth.token?.auth_time);

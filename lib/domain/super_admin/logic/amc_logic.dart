@@ -3,8 +3,51 @@
 class AmcLogic {
   AmcLogic._();
 
-  /// Days before the end date when an AMC counts as "expiring".
+  /// Days before the end date when an AMC counts as "expiring", when
+  /// `PlatformSettings/defaults` can not be read (see [reminderWindowDays]).
   static const expiringWindowDays = 30;
+
+  /// The longest AMC period accepted: a typo such as 2072 for 2027 would
+  /// otherwise become the "current" period for decades.
+  static const maxPeriodYears = 3;
+
+  /// The expiring window set by the Super Admin: the largest of the
+  /// "reminder days before expiry" (0 when none, i.e. only the end date).
+  static int reminderWindowDays(List<int> reminderDaysBefore) =>
+    reminderDaysBefore.isEmpty ? 0 : reminderDaysBefore.reduce((a, b) => a > b ? a : b);
+
+  /// True when [today] is a reminder day for an AMC ending [endDate]: one of
+  /// the [reminderDaysBefore] offsets, or after expiry every
+  /// [repeatAfterDays] days (1, 1 + n, 1 + 2n, ... days after the end date).
+  static bool reminderDueToday(String ? endDate, DateTime today, {
+    required List<int> reminderDaysBefore,
+    required int repeatAfterDays,
+  }) {
+    var left = daysLeft(endDate, today);
+    if (left == null) return false;
+    if (left >= 0) return reminderDaysBefore.contains(left);
+    var after = -left - 1;
+    return repeatAfterDays > 0 && after % repeatAfterDays == 0;
+  }
+
+  /// Why a period can not be saved, or null: valid dates, the end not
+  /// before the start, at most [maxPeriodYears] long, amount not negative.
+  static String ? periodError(String startDate, String endDate, num amount) {
+    var start = parseDate(startDate);
+    var end = parseDate(endDate);
+    if (start == null || end == null) return 'Enter valid start and end dates.';
+    if (end.isBefore(start)) return 'The end date must not be before the start date.';
+    if (!end.isBefore(DateTime(start.year + maxPeriodYears, start.month, start.day))) {
+      return 'A period can last at most $maxPeriodYears years. Check the end date.';
+    }
+    if (amount < 0) return 'The amount must not be negative.';
+    return null;
+  }
+
+  /// True when the inclusive date ranges [aStart]–[aEnd] and [bStart]–[bEnd]
+  /// share at least one day (`YYYY-MM-DD` strings compare as dates).
+  static bool overlaps(String aStart, String aEnd, String bStart, String bEnd) =>
+    aStart.compareTo(bEnd) <= 0 && bStart.compareTo(aEnd) <= 0;
 
   static final _isoDate = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$');
 

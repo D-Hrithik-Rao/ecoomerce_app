@@ -55,6 +55,9 @@ class FirestoreSuperAdminRepository implements SuperAdminRepository {
 
   /// One `PlatformAuditLog` entry and, for business actions, the same entry
   /// in `Businesses/{bid}/AuditLog`, in the caller's batch or transaction.
+  /// [businessTargetId] / [businessDetails] replace the target id / details
+  /// in the business copy, which the business's admins can read (used to
+  /// keep licence-key hashes out of it).
   void _audit(
     _SetDoc set, {
     required String action,
@@ -62,18 +65,22 @@ class FirestoreSuperAdminRepository implements SuperAdminRepository {
     required String targetType,
     required String targetId,
     Map<String, dynamic> details = const {},
+    String ? businessTargetId,
+    Map<String, dynamic> ? businessDetails,
   }) {
-    var entry = <String, dynamic>{
+    Map<String, dynamic> entry(String id, Map<String, dynamic> d) => {
       'action': action,
       'actorUid': _uid,
       'actorRole': 'superAdmin',
       if (businessId != null) 'businessId': businessId,
-      'target': {'type': targetType, 'id': targetId},
-      'details': details,
+      'target': {'type': targetType, 'id': id},
+      'details': d,
       'createdAt': FieldValue.serverTimestamp(),
     };
-    set(_col(SuperAdminPaths.platformAuditLog).doc(), entry);
-    if (businessId != null) set(_col(SuperAdminPaths.auditLog(businessId)).doc(), entry);
+    set(_col(SuperAdminPaths.platformAuditLog).doc(), entry(targetId, details));
+    if (businessId != null) {
+      set(_col(SuperAdminPaths.auditLog(businessId)).doc(), entry(businessTargetId ?? targetId, businessDetails ?? details));
+    }
   }
 
   Map<String, dynamic> _publicProfile(BusinessProfile profile, String status, String lockMode) => {
@@ -142,6 +149,11 @@ class FirestoreSuperAdminRepository implements SuperAdminRepository {
     var snap = await _doc(SuperAdminPaths.platformDefaults).get();
     return PlatformDefaults.fromMap(snap.data() ?? const {});
   }
+
+  @override
+  Stream<PlatformDefaults> watchDefaults() => _doc(SuperAdminPaths.platformDefaults).snapshots().map(
+    (snap) => PlatformDefaults.fromMap(snap.data() ?? const {}),
+  );
 
   @override
   Future<void> saveDefaults(PlatformDefaults defaults) async {
@@ -304,13 +316,17 @@ class FirestoreSuperAdminRepository implements SuperAdminRepository {
       'expiresAt': Timestamp.fromDate(expiresAt),
       ..._created(),
     });
+    var details = {
+      'last4': key.last4,
+      'label': label.trim(),
+      'boundEmail': email,
+      'expiresAt': expiresAt.toUtc().toIso8601String(),
+    };
+    // The unsalted hash plus last4 would let a business admin search the
+    // remaining 60 bits of a pending key offline, so the business copy (which
+    // its admins read) has no hash; PlatformAuditLog is Super Admin only.
     _audit(batch.set, action: 'admin_key.generate', businessId: businessId, targetType: 'adminKey', targetId: key.hash,
-      details: {
-        'last4': key.last4,
-        'label': label.trim(),
-        'boundEmail': email,
-        'expiresAt': expiresAt.toUtc().toIso8601String(),
-      });
+      details: details, businessTargetId: '');
     await batch.commit();
     return GeneratedKey(key: key.formatted, keyId: key.hash, last4: key.last4, expiresAt: expiresAt);
   }
@@ -323,7 +339,8 @@ class FirestoreSuperAdminRepository implements SuperAdminRepository {
       'revokedAt': FieldValue.serverTimestamp(),
       'revokedBy': _uid,
     });
-    _audit(batch.set, action: 'admin_key.revoke', businessId: businessId, targetType: 'adminKey', targetId: keyId);
+    _audit(batch.set, action: 'admin_key.revoke', businessId: businessId, targetType: 'adminKey', targetId: keyId,
+      businessTargetId: '');
     await batch.commit();
   }
 
@@ -394,48 +411,110 @@ class FirestoreSuperAdminRepository implements SuperAdminRepository {
     required num amount,
     String notes = '',
   }) async {
-    var start = AmcLogic.parseDate(startDate);
-    var end = AmcLogic.parseDate(endDate);
-    if (start == null || end == null) throw const SuperAdminException('Enter valid start and end dates.');
-    if (end.isBefore(start)) throw const SuperAdminException('The end date must not be before the start date.');
-    if (amount < 0) throw const SuperAdminException('The amount must not be negative.');
+    var error = AmcLogic.periodError(startDate, endDate, amount);
+    if (error != null) throw SuperAdminException(error);
 
-    var existing = _mapDocs(await _col(SuperAdminPaths.amcPeriods(businessId)).get(), AmcPeriod.fromMap);
+    var bizRef = _doc(SuperAdminPaths.business(businessId));
     var ref = _col(SuperAdminPaths.amcPeriods(businessId)).doc();
-    var created = AmcPeriod(id: ref.id, startDate: startDate, endDate: endDate, amount: amount);
     var status = AmcLogic.paymentStatus(amount, 0);
-    var current = AmcLogic.currentPeriod<AmcPeriod>(
-      [...existing, created],
-      endDate: (p) => p.endDate,
-      startDate: (p) => p.startDate,
-    )!;
-    var currentStatus = current.id == ref.id ? status : current.paymentStatus;
-
-    var batch = _db.batch();
-    batch.set(ref, {
-      'startDate': startDate,
-      'endDate': endDate,
-      'amount': amount,
-      'paidAmount': 0,
-      'paymentStatus': status,
-      'notes': notes.trim(),
-      'paymentLinkUrl': '',
-      ..._created(),
-      ..._updated(),
+    await _db.runTransaction<void>((tx) async {
+      var existing = await _readPeriodsIn(tx, businessId, bizRef);
+      var created = AmcPeriod(id: ref.id, startDate: startDate, endDate: endDate, amount: amount, paymentStatus: status);
+      tx.set(ref, {
+        'startDate': startDate,
+        'endDate': endDate,
+        'amount': amount,
+        'paidAmount': 0,
+        'paymentStatus': status,
+        'notes': notes.trim(),
+        'paymentLinkUrl': '',
+        ..._created(),
+        ..._updated(),
+      });
+      tx.update(bizRef, {'amc': _amcSummaryOf([...existing, created]), ..._updated()});
+      _audit(tx.set, action: 'amc.period.create', businessId: businessId, targetType: 'amcPeriod', targetId: ref.id,
+        details: {'startDate': startDate, 'endDate': endDate, 'amount': amount});
     });
-    batch.update(_doc(SuperAdminPaths.business(businessId)), {
-      'amc': AmcLogic.summary(
-        currentPeriodId: current.id,
-        endDate: current.endDate,
-        paymentStatus: currentStatus,
-        today: _now(),
-      ),
-      ..._updated(),
-    });
-    _audit(batch.set, action: 'amc.period.create', businessId: businessId, targetType: 'amcPeriod', targetId: ref.id,
-      details: {'startDate': startDate, 'endDate': endDate, 'amount': amount});
-    await batch.commit();
     return ref.id;
+  }
+
+  @override
+  Future<void> updatePeriod(String businessId, String periodId, {
+    required String startDate,
+    required String endDate,
+    required num amount,
+    String notes = '',
+  }) async {
+    var error = AmcLogic.periodError(startDate, endDate, amount);
+    if (error != null) throw SuperAdminException(error);
+    if (notes.trim().length > 2000) throw const SuperAdminException('The notes can have at most 2000 characters.');
+
+    var bizRef = _doc(SuperAdminPaths.business(businessId));
+    var ref = _doc(SuperAdminPaths.amcPeriod(businessId, periodId));
+    await _db.runTransaction<void>((tx) async {
+      var periods = await _readPeriodsIn(tx, businessId, bizRef);
+      var index = periods.indexWhere((p) => p.id == periodId);
+      if (index < 0) throw const SuperAdminException('The AMC period was not found.');
+      var before = periods[index];
+      var status = AmcLogic.paymentStatus(amount, before.paidAmount);
+      periods[index] = AmcPeriod(
+        id: periodId,
+        startDate: startDate,
+        endDate: endDate,
+        amount: amount,
+        paidAmount: before.paidAmount,
+        paymentStatus: status,
+      );
+      tx.update(ref, {
+        'startDate': startDate,
+        'endDate': endDate,
+        'amount': amount,
+        'paymentStatus': status,
+        'notes': notes.trim(),
+        ..._updated(),
+      });
+      tx.update(bizRef, {'amc': _amcSummaryOf(periods), ..._updated()});
+      _audit(tx.set, action: 'amc.period.update', businessId: businessId, targetType: 'amcPeriod', targetId: periodId,
+        details: {
+          'startDate': startDate,
+          'endDate': endDate,
+          'amount': amount,
+          'paymentStatus': status,
+          'previousStartDate': before.startDate,
+          'previousEndDate': before.endDate,
+          'previousAmount': before.amount,
+        });
+    });
+  }
+
+  /// Reads the business and all of its periods inside [tx]: a query for the
+  /// ids, then a transactional get of each period. Every period create or
+  /// update also writes the business `amc` summary, so a period added or
+  /// changed by someone else meanwhile makes the transaction run again
+  /// instead of computing the summary from a stale list.
+  Future<List<AmcPeriod>> _readPeriodsIn(Transaction tx, String businessId, DocumentReference<Map<String, dynamic>> bizRef) async {
+    var bizSnap = await tx.get(bizRef);
+    if (!bizSnap.exists) throw SuperAdminException('Business "$businessId" was not found.');
+    var query = await _col(SuperAdminPaths.amcPeriods(businessId)).get();
+    var periods = <AmcPeriod>[];
+    for (var doc in query.docs) {
+      var snap = await tx.get(doc.reference);
+      var data = snap.data();
+      if (snap.exists && data != null) periods.add(AmcPeriod.fromMap(snap.id, data));
+    }
+    return periods;
+  }
+
+  /// The `amc` summary for [periods]: the one with the latest end date.
+  Map<String, dynamic> _amcSummaryOf(List<AmcPeriod> periods) {
+    var current = AmcLogic.currentPeriod<AmcPeriod>(periods, endDate: (p) => p.endDate, startDate: (p) => p.startDate);
+    if (current == null) return Map<String, dynamic>.from(AmcLogic.emptySummary);
+    return AmcLogic.summary(
+      currentPeriodId: current.id,
+      endDate: current.endDate,
+      paymentStatus: current.paymentStatus,
+      today: _now(),
+    );
   }
 
   @override
@@ -556,36 +635,39 @@ class FirestoreSuperAdminRepository implements SuperAdminRepository {
       throw SuperAdminException('Unknown "keys managed by" value "$keysManagedBy".');
     }
     var ref = _doc(SuperAdminPaths.integration(businessId, providerId));
-    var snap = await ref.get();
-    var batch = _db.batch();
-    bool enabled;
-    var data = snap.data();
-    if (!snap.exists || data == null) {
-      enabled = false;
-      batch.set(ref, {
-        'providerId': providerId,
-        'allowed': allowed,
-        'keysManagedBy': keysManagedBy,
-        'enabled': false,
-        'settings': providerId == 'cod' ? {'extraCharge': 0, 'maxOrderValue': null} : <String, dynamic>{},
-        'status': 'off',
-        ..._updated(),
-      });
-    } else {
-      // allowed:false forces enabled:false; the Super Admin never switches a
-      // provider on (the business admin does).
-      enabled = allowed ? IntegrationRecord.fromMap(snap.id, data).enabled : false;
-      batch.update(ref, {
-        'allowed': allowed,
-        'keysManagedBy': keysManagedBy,
-        'enabled': enabled,
-        'status': enabled ? 'on' : 'off',
-        ..._updated(),
-      });
-    }
-    _audit(batch.set, action: 'integration.access', businessId: businessId, targetType: 'integration',
-      targetId: providerId, details: {'allowed': allowed, 'keysManagedBy': keysManagedBy, 'enabled': enabled});
-    await batch.commit();
+    // A transaction: the rules require `enabled` to stay what the server
+    // holds while the provider is allowed, so a business admin switching it
+    // between our read and our write must make us read again, not fail.
+    await _db.runTransaction<void>((tx) async {
+      var snap = await tx.get(ref);
+      bool enabled;
+      var data = snap.data();
+      if (!snap.exists || data == null) {
+        enabled = false;
+        tx.set(ref, {
+          'providerId': providerId,
+          'allowed': allowed,
+          'keysManagedBy': keysManagedBy,
+          'enabled': false,
+          'settings': providerId == 'cod' ? {'extraCharge': 0, 'maxOrderValue': null} : <String, dynamic>{},
+          'status': 'off',
+          ..._updated(),
+        });
+      } else {
+        // allowed:false forces enabled:false; the Super Admin never switches
+        // a provider on (the business admin does).
+        enabled = allowed ? IntegrationRecord.fromMap(snap.id, data).enabled : false;
+        tx.update(ref, {
+          'allowed': allowed,
+          'keysManagedBy': keysManagedBy,
+          'enabled': enabled,
+          'status': enabled ? 'on' : 'off',
+          ..._updated(),
+        });
+      }
+      _audit(tx.set, action: 'integration.access', businessId: businessId, targetType: 'integration',
+        targetId: providerId, details: {'allowed': allowed, 'keysManagedBy': keysManagedBy, 'enabled': enabled});
+    });
   }
 
   @override

@@ -37,6 +37,13 @@ app.*.symbols
 # Obfuscation related
 app.*.map.json
 
+# Built apps (per-business builds land in build/outputs; never commit copies).
+# "Babli Fashions.apk" is still tracked from before: remove it with
+# git rm --cached "Babli Fashions.apk" in a coordinator commit.
+*.apk
+*.aab
+*.ipa
+
 # Android Studio will place build artifacts here
 /android/app/debug
 /android/app/profile

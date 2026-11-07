@@ -12,7 +12,7 @@
 // variables, read by android/app/build.gradle.kts). No dependencies.
 
 import { spawnSync } from 'node:child_process';
-import { readFileSync, existsSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -26,6 +26,8 @@ export const SUPER_ADMIN = Object.freeze({
 
 const BUSINESS_ID = /^[a-z][a-z0-9-]{2,29}$/;
 const ANDROID_ID = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$/;
+// Same shape as tool/admin/src/platform-model.js TENANT_ID.
+const TENANT_ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,127}$/;
 
 export class BuildError extends Error {}
 
@@ -34,15 +36,21 @@ export function validateConfig(config, expectedId) {
   if (config === null || typeof config !== 'object' || Array.isArray(config)) {
     throw new BuildError('The config must be a JSON object.');
   }
-  const { businessId, tenantId = '', appName, androidApplicationId } = config;
+  const { businessId, tenantId: rawTenantId = '', appName, androidApplicationId } = config;
   if (typeof businessId !== 'string' || !BUSINESS_ID.test(businessId)) {
     throw new BuildError(`businessId "${businessId}" must match ${BUSINESS_ID}.`);
   }
   if (expectedId && businessId !== expectedId) {
     throw new BuildError(`businesses/${expectedId}.json has businessId "${businessId}"; they must match.`);
   }
-  if (typeof tenantId !== 'string' || tenantId.length > 128) {
+  if (typeof rawTenantId !== 'string') {
     throw new BuildError('tenantId must be a string (empty for the project pool).');
+  }
+  // Pasted ids often carry spaces; the value also ends up on a cmd.exe command line on Windows.
+  const tenantId = rawTenantId.trim();
+  if (tenantId !== '' && !TENANT_ID.test(tenantId)) {
+    throw new BuildError(`tenantId "${tenantId}" is not an Identity Platform tenant id (letters, digits and '-', ` +
+      'at most 128 characters, not starting with \'-\'). Copy it from Super Admin app > business > Profile.');
   }
   if (tenantId === '' && businessId !== 'babli') {
     throw new BuildError(`tenantId is empty: only "babli" may use the project pool. Create a tenant with\n` +
@@ -63,7 +71,8 @@ export function loadConfig(businessId, root = ROOT) {
   if (!existsSync(file)) throw new BuildError(`Missing ${file}. Copy businesses/babli.json and edit it.`);
   let parsed;
   try {
-    parsed = JSON.parse(readFileSync(file, 'utf8'));
+    // Strip a UTF-8 BOM (PowerShell 5.1 Set-Content/Out-File -Encoding utf8, some editors).
+    parsed = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
   } catch (e) {
     throw new BuildError(`${file} is not valid JSON: ${e.message}`);
   }
@@ -71,8 +80,20 @@ export function loadConfig(businessId, root = ROOT) {
 }
 
 /**
- * The commands to run: [{ label, args, env }] where args are flutter
- * arguments and env the extra environment variables.
+ * Every `flutter build apk` writes the same build/app/outputs/flutter-apk/app-<mode>.apk,
+ * so each APK step copies it to build/outputs/<name>-<mode>.apk (paths relative to the root).
+ */
+function apkOutput(name, mode) {
+  return {
+    from: join('build', 'app', 'outputs', 'flutter-apk', `app-${mode}.apk`),
+    to: join('build', 'outputs', `${name}-${mode}.apk`),
+  };
+}
+
+/**
+ * The commands to run: [{ label, args, env, output? }] where args are flutter
+ * arguments, env the extra environment variables and output the APK copy
+ * ({from, to}, see apkOutput) made after a successful build.
  */
 export function planBuild(name, { web = false, mode = 'release', root = ROOT } = {}) {
   const modeFlag = `--${mode}`;
@@ -81,6 +102,7 @@ export function planBuild(name, { web = false, mode = 'release', root = ROOT } =
       label: 'Super Admin app (Android)',
       args: ['build', 'apk', modeFlag, '-t', SUPER_ADMIN.target],
       env: { ORG_GRADLE_PROJECT_appId: SUPER_ADMIN.appId, ORG_GRADLE_PROJECT_appName: SUPER_ADMIN.appName },
+      output: apkOutput('superadmin', mode),
     }];
     const webStep = { label: 'Super Admin app (web)', args: ['build', 'web', modeFlag, '-t', SUPER_ADMIN.target], env: {} };
     return web ? [webStep] : [...steps, webStep];
@@ -94,7 +116,18 @@ export function planBuild(name, { web = false, mode = 'release', root = ROOT } =
       `--dart-define=TENANT_ID=${c.tenantId}`,
     ],
     env: { ORG_GRADLE_PROJECT_appId: c.androidApplicationId, ORG_GRADLE_PROJECT_appName: c.appName },
+    output: apkOutput(c.businessId, mode),
   }];
+}
+
+/** Copies the step's shared APK to its own name; returns the absolute path of the copy. */
+export function keepOutput(step, root = ROOT) {
+  const from = join(root, step.output.from);
+  const to = join(root, step.output.to);
+  if (!existsSync(from)) throw new BuildError(`Build output ${from} not found.`);
+  mkdirSync(dirname(to), { recursive: true });
+  copyFileSync(from, to);
+  return to;
 }
 
 const quotePs = (v) => `'${String(v).replace(/'/g, "''")}'`;
@@ -113,6 +146,7 @@ export function describe(step) {
     ...(envPs.length ? [`Remove-Item ${Object.keys(step.env).map((k) => `Env:${k}`).join(', ')}`] : []),
     '# bash:',
     `${[...envSh, ...flutter.map(quoteSh)].join(' ')}`,
+    ...(step.output ? [`# With --run the APK is then copied to ${step.output.to}`] : []),
   ].join('\n');
 }
 
@@ -159,6 +193,7 @@ export function main(argv = process.argv.slice(2)) {
       });
       if (result.error) throw new BuildError(`Could not start flutter: ${result.error.message}`);
       if (result.status !== 0) return result.status ?? 1;
+      if (step.output) console.log(`> APK: ${keepOutput(step)}`);
     }
     if (!opts.run) console.log('(Printed only. Add --run to build.)');
     return 0;

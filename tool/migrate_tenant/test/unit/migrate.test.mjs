@@ -12,10 +12,12 @@ import { CliError, ExitCode, redact } from '../../../admin/src/errors.js';
 import { Timestamp } from '../../../admin/src/sdk.js';
 import { makeTempDir, removeDir } from '../../../admin/test/helpers.mjs';
 import { parseMigrateArgs } from '../../src/args.js';
-import { importRecord, planAuthImport, scryptHashOption } from '../../src/auth-import.js';
+import { REDACTED_HASH, importRecord, planAuthImport, scryptHashOption, unusableHashUsers } from '../../src/auth-import.js';
 import { checkBackupRoot, writeBackup } from '../../src/backup.js';
 import { ensureTenantExists, makeRunId } from '../../src/migrate.js';
-import { assignOrderIds, migratedAudit, migratedOrder, planCopy, sourceCounts, verifyPlanned } from '../../src/plan.js';
+import {
+  assignOrderIds, classifyLegacyAdmins, copiedPaths, migratedAudit, migratedOrder, planCopy, sourceCounts, verifyPlanned,
+} from '../../src/plan.js';
 import { eligibleRun } from '../../src/purge.js';
 
 const projectRoot = path.resolve(import.meta.dirname, '..', '..', '..', '..');
@@ -49,7 +51,7 @@ describe('planning', () => {
       totalPrice: 5, userId: 'u1', businessId: 'babli', paymentMethod: 'cod', shippingFee: 99, codCharge: 0,
     });
     const kept = migratedOrder({ userId: 'other', shippingFee: 0, paymentMethod: 'cod', codCharge: 10 }, 'u1');
-    assert.equal(kept.userId, 'other');
+    assert.equal(kept.userId, 'u1', 'the owner always comes from the legacy path (tools-10)');
     assert.equal(kept.shippingFee, 0);
     assert.equal(kept.codCharge, 10);
   });
@@ -70,8 +72,10 @@ describe('planning', () => {
     assert.equal(targetIds.get('uA/o1'), 'o1_uA');
   });
 
+  const legacyAdmins = new Set(['u1']);
+
   test('planCopy: same ids, business paths, AuditLog, admins registry', () => {
-    const plan = planCopy(source());
+    const plan = planCopy(source(), { legacyAdmins });
     const paths = plan.items.map((item) => item.path);
     for (const expected of [
       'Businesses/babli/Categories/men', 'Businesses/babli/Products/p1', 'Businesses/babli/OrderAudits/o1',
@@ -81,12 +85,13 @@ describe('planning', () => {
     assert.equal(paths.filter((p) => p.startsWith('Businesses/babli/Admins/')).length, 1);
     const admin = plan.items.find((item) => item.path === 'Businesses/babli/Admins/u1');
     assert.deepEqual(admin.data, { uid: 'u1', email: 'asha@example.com', name: 'Asha Rao', keyId: 'migrated', status: 'active' });
+    assert.equal(admin.kind, 'ifAbsent', 'never merged over a key-activated record (tools-9)');
     assert.equal(plan.items.find((item) => item.path === 'Businesses/babli/Users/u1').data.role, 'admin');
     assert.deepEqual(plan.expected['Businesses/babli/Orders'], 2);
   });
 
   test('--admin-email makes an existing customer admin, or creates the profile', () => {
-    const plan = planCopy(source(), { extraAdmins: new Map([['u2', { email: 'ravi@example.com' }], ['u9', { email: 'new@example.com', displayName: 'New Boss' }]]) });
+    const plan = planCopy(source(), { legacyAdmins, extraAdmins: new Map([['u2', { email: 'ravi@example.com' }], ['u9', { email: 'new@example.com', displayName: 'New Boss' }]]) });
     assert.equal(plan.items.find((item) => item.path === 'Businesses/babli/Users/u2').data.role, 'admin');
     const created = plan.items.find((item) => item.path === 'Businesses/babli/Users/u9').data;
     assert.equal(created.role, 'admin');
@@ -108,7 +113,7 @@ describe('planning', () => {
 
   test('re-run: the role of an existing target profile is never changed (a removed admin stays removed)', () => {
     const existingUsers = new Map([['u1', { role: '' }], ['u2', { role: 'admin' }]]);
-    const plan = planCopy(source(), { existingUsers, extraAdmins: new Map([['u2', { email: 'ravi@example.com' }]]) });
+    const plan = planCopy(source(), { legacyAdmins, existingUsers, extraAdmins: new Map([['u2', { email: 'ravi@example.com' }]]) });
     const u1 = plan.items.find((item) => item.path === 'Businesses/babli/Users/u1').data;
     assert.equal(u1.role, '', 'the source role admin does not come back');
     assert.equal(u1.firstName, 'Asha', 'the other fields are still copied');
@@ -118,19 +123,67 @@ describe('planning', () => {
     assert.equal(plan.items.find((item) => item.path === 'Businesses/babli/Users/u2').data.role, 'admin');
 
     // A target without a role field gets none, even when the source or --admin-email says admin.
-    const noRole = planCopy(source(), { existingUsers: new Map([['u1', { role: undefined }]]) });
+    const noRole = planCopy(source(), { legacyAdmins, existingUsers: new Map([['u1', { role: undefined }]]) });
     assert.equal('role' in noRole.items.find((item) => item.path === 'Businesses/babli/Users/u1').data, false);
     assert.deepEqual(noRole.admins, []);
   });
 
   test("admins whose Admins/{uid} is 'removed' get no registry entry and no admin role", () => {
-    const plan = planCopy(source(), { removedAdmins: new Set(['u1']) });
+    const plan = planCopy(source(), { legacyAdmins, removedAdmins: new Set(['u1']) });
     assert.equal(plan.items.some((item) => item.path === 'Businesses/babli/Admins/u1'), false);
     assert.equal(plan.items.find((item) => item.path === 'Businesses/babli/Users/u1').data.role, '');
     assert.deepEqual(plan.admins, []);
     assert.deepEqual(plan.rolesKept.map((kept) => [kept.uid, kept.reason]), [['u1', 'removed admin']]);
     // Without existing targets nothing changes: a first run still migrates the admin.
-    assert.equal(planCopy(source()).items.some((item) => item.path === 'Businesses/babli/Admins/u1'), true);
+    assert.equal(planCopy(source(), { legacyAdmins }).items.some((item) => item.path === 'Businesses/babli/Admins/u1'), true);
+  });
+
+  test("a legacy role 'admin' without the admin claim is not made an admin (tools-1)", () => {
+    const plan = planCopy(source());
+    assert.equal(plan.items.find((item) => item.path === 'Businesses/babli/Users/u1').data.role, '', 'copied, but not as an admin');
+    assert.equal(plan.items.some((item) => item.path === 'Businesses/babli/Admins/u1'), false);
+    assert.deepEqual(plan.admins, []);
+    // --admin-email still makes it an admin on purpose.
+    const named = planCopy(source(), { extraAdmins: new Map([['u1', { email: 'asha@example.com' }]]) });
+    assert.deepEqual(named.admins.map((a) => [a.uid, a.source]), [['u1', '--admin-email']]);
+  });
+
+  test('legacy admins need the claim AND the role AND an enabled sign-in; the rest is reported', () => {
+    const users = [
+      { id: 'real', data: { role: 'admin' } },
+      { id: 'roleOnly', data: { role: 'admin', email: 'r@example.com' } },
+      { id: 'disabled', data: { role: 'admin' } },
+      { id: 'gone', data: { role: 'admin', email: 'g@example.com' } },
+      { id: 'shopper', data: {} },
+    ];
+    const accounts = new Map([
+      ['real', { uid: 'real', email: 'a@example.com', customClaims: { admin: true } }],
+      ['roleOnly', { uid: 'roleOnly', email: 'r@example.com', customClaims: { admin: false } }],
+      ['disabled', { uid: 'disabled', email: 'd@example.com', disabled: true, customClaims: { admin: true } }],
+      ['shopper', { uid: 'shopper', email: 's@example.com' }],
+      ['claimOnly', { uid: 'claimOnly', email: 'c@example.com', customClaims: { admin: true } }],
+    ]);
+    const result = classifyLegacyAdmins(users, accounts);
+    assert.deepEqual([...result.admins], ['real']);
+    assert.deepEqual(result.roleOnly.map((entry) => [entry.uid, entry.reason]), [
+      ['disabled', 'sign-in disabled'], ['gone', 'no sign-in account'], ['roleOnly', 'no admin claim'],
+    ]);
+    assert.deepEqual(result.claimOnly, [{ uid: 'claimOnly', email: 'c@example.com' }]);
+  });
+
+  test('a Super Admin on the project pool is never made an admin of a new profile (tools-5)', () => {
+    const plan = planCopy(source(), { legacyAdmins, blockedAdmins: new Set(['u1']) });
+    assert.equal(plan.items.find((item) => item.path === 'Businesses/babli/Users/u1').data.role, '');
+    assert.equal(plan.items.some((item) => item.path === 'Businesses/babli/Admins/u1'), false);
+    assert.match(plan.rolesKept[0].reason, /Super Admin/);
+  });
+
+  test('an order whose stored userId differs from its path owner is reported (tools-10)', () => {
+    const data = source();
+    data.orders.push({ uid: 'u1', id: 'o9', data: { userId: 'u2', totalPrice: 1 } });
+    const plan = planCopy(data);
+    assert.equal(plan.items.find((item) => item.path === 'Businesses/babli/Orders/o9').data.userId, 'u1');
+    assert.deepEqual(plan.ownerFixed, [{ orderId: 'o9', uid: 'u1', storedUserId: 'u2', targetId: 'o9' }]);
   });
 
   test('source counts', () => {
@@ -150,6 +203,18 @@ describe('planning', () => {
     assert.equal(verifyPlanned(planned, { X: 3 }).ok, false);
     assert.equal(verifyPlanned([...planned, { kind: 'copy', label: 'X', status: 'missing' }], { X: 3 }).ok, false);
   });
+
+  test('a copy deleted in the new app after an earlier run is not missing (tools-2)', () => {
+    const planned = [
+      { kind: 'copy', label: 'X', status: 'identical', path: 'X/a' },
+      { kind: 'copy', label: 'X', status: 'deleted', path: 'X/b' },
+      { kind: 'copy', label: 'X', status: 'missing', path: 'X/c' },
+    ];
+    assert.equal(verifyPlanned(planned.slice(0, 2), { X: 2 }).ok, true);
+    assert.equal(verifyPlanned(planned.slice(0, 2), { X: 2 }).byLabel.X.deleted, 1);
+    assert.equal(verifyPlanned(planned, { X: 3 }).ok, false);
+    assert.deepEqual(copiedPaths(planned), ['X/a', 'X/b'], 'the ledger keeps deleted copies, not missing ones');
+  });
 });
 
 describe('arguments', () => {
@@ -161,6 +226,8 @@ describe('arguments', () => {
     assert.equal(parseMigrateArgs([...base, '--apply']).dryRun, false);
     assert.equal(parseMigrateArgs(base).tenantId, '');
     assert.equal(parseMigrateArgs(['purge-legacy', ...base]).minAgeDays, 30);
+    assert.equal(parseMigrateArgs(base).switchTenant, false);
+    assert.equal(parseMigrateArgs([...base, '--tenant-id', 't1', '--switch-tenant']).switchTenant, true);
   });
 
   test('repeatable --admin-email, hash parameters together and only with a tenant', () => {
@@ -180,6 +247,7 @@ describe('arguments', () => {
     refuse([...base, '--hash-key', 'a', '--salt-separator', 'b', '--rounds', '8', '--mem-cost', '14'], /only used when .*--tenant-id/);
     refuse([...base, '--tenant-id', 't1', '--hash-key', 'a', '--salt-separator', 'b', '--rounds', '9', '--mem-cost', '14'], /--rounds must be/);
     refuse(['purge-legacy', ...base, '--force'], /only works with the migration/);
+    refuse(['purge-legacy', ...base, '--switch-tenant'], /only works with the migration/);
     refuse([...base, '--min-age-days', '3'], /only works with purge-legacy/);
     refuse(['wipe', ...base], /Unknown command/);
     refuse([...base, '--admin-email', 'nope'], /not a valid email/);
@@ -200,9 +268,28 @@ describe('account import plan', () => {
     assert.deepEqual(plan.excluded.map((u) => u.uid), ['sa']);
     assert.deepEqual(plan.alreadyInTenant, ['u3']);
     assert.deepEqual(plan.needReset.map((u) => u.uid), ['u1']);
-    const withHash = planAuthImport(users, { excludeUids: new Set(['sa']), withHash: true, force: true, existingInTenant: new Set(['u3']) });
-    assert.deepEqual(withHash.toImport.map((u) => u.uid), ['u1', 'u2', 'u3']);
+    const withHash = planAuthImport(users, { excludeUids: new Set(['sa']), withHash: true, existingInTenant: new Set(['u3']) });
+    assert.deepEqual(withHash.toImport.map((u) => u.uid), ['u1', 'u2']);
     assert.deepEqual(withHash.needReset, []);
+  });
+
+  test('accounts already in the tenant are never imported again, even with force (tools-7)', () => {
+    const plan = planAuthImport(users, { excludeUids: new Set(['sa']), existingInTenant: new Set(['u1', 'u3']), force: true });
+    assert.deepEqual(plan.toImport.map((u) => u.uid), ['u2']);
+    assert.deepEqual(plan.alreadyInTenant, ['u1', 'u3']);
+  });
+
+  test('a redacted password hash is never imported as a hash (tools-8)', () => {
+    const redacted = {
+      uid: 'r1', email: 'r@example.com', providerData: [{ providerId: 'password', uid: 'r@example.com' }], passwordHash: REDACTED_HASH, passwordSalt: REDACTED_HASH,
+    };
+    const record = importRecord(redacted, { withHash: true });
+    assert.equal(record.passwordHash, undefined);
+    assert.equal(record.passwordSalt, undefined);
+    const plan = planAuthImport([redacted, users[1]], { withHash: true });
+    assert.deepEqual(plan.needReset.map((u) => u.uid), ['r1'], 'listed for a password reset instead');
+    assert.deepEqual(unusableHashUsers([redacted, users[1], users[2]]).map((u) => u.uid), ['r1']);
+    assert.deepEqual(unusableHashUsers([{ ...users[1], passwordSalt: '' }]).map((u) => u.uid), ['u1'], 'a missing salt is not usable either');
   });
 
   test('import records keep the uid and carry the hash only when asked', () => {

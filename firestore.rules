@@ -54,6 +54,8 @@ rules_version = '2';
 //                 batched write, see AdminKeys) and cleared only by the Super
 //                 Admin. Admins have equal rights; none can promote anyone.
 //                 Admin writes need the business to be active (not locked).
+//                 A project-pool account with a PlatformAdmins record is
+//                 never an admin, whatever its role says.
 //  - Super Admin: a project-pool user (no tenant) with
 //                 PlatformAdmins/{uid}.active == true. Manages businesses,
 //                 keys, AMC and integration access. Can NOT read shoppers'
@@ -137,10 +139,16 @@ service cloud.firestore {
     }
 
     // Spark mode: no claim condition (section 0), the Users role decides.
+    // A project-pool account with a PlatformAdmins record is never an admin,
+    // even when its Users document says role 'admin' (a legacy Babli admin
+    // who was migrated, or later made Super Admin): the Super Admin must not
+    // read the pool business's shoppers. Checked last, so the extra exists()
+    // only runs for pool users whose role is 'admin'; tenant users skip it.
     function isAdmin(bid) {
       return inTenant(bid)
         && exists(bizUserPath(bid, request.auth.uid))
-        && get(bizUserPath(bid, request.auth.uid)).data.get('role', '') == 'admin';
+        && get(bizUserPath(bid, request.auth.uid)).data.get('role', '') == 'admin'
+        && notPlatformAdmin();
     }
 
     // Same check on the state AFTER the write (used by audit entries, so the
@@ -148,7 +156,8 @@ service cloud.firestore {
     function isAdminAfter(bid) {
       return inTenant(bid)
         && existsAfter(bizUserPath(bid, request.auth.uid))
-        && getAfter(bizUserPath(bid, request.auth.uid)).data.get('role', '') == 'admin';
+        && getAfter(bizUserPath(bid, request.auth.uid)).data.get('role', '') == 'admin'
+        && notPlatformAdmin();
     }
 
     function adminCanWrite(bid) {
@@ -166,8 +175,10 @@ service cloud.firestore {
         && get(platformAdminPath(request.auth.uid)).data.get('active', false) == true;
     }
 
-    // A Super Admin account may not become a business admin of the project
-    // pool (it would then read that business's shoppers).
+    // A Super Admin account may not become, or stay, a business admin of the
+    // project pool (it would then read that business's shoppers). Any
+    // PlatformAdmins record counts, active or revoked (used by isAdmin,
+    // isAdminAfter and key activation).
     function notPlatformAdmin() {
       return tenantOfToken() != '' || !exists(platformAdminPath(request.auth.uid));
     }
@@ -649,14 +660,24 @@ service cloud.firestore {
     }
 
     // tenantId '' (the project pool) is reserved for the business that
-    // Tenants/_default (written by tool/admin) names, i.e. Babli. Checked on
-    // create and whenever tenantId changes.
+    // Tenants/_default (written by tool/admin) names, i.e. Babli. A non-empty
+    // tenantId that Tenants/{tenantId} (written by `tool/admin tenant create`)
+    // maps to ANOTHER business is refused, so two businesses can not share a
+    // tool-created tenant's accounts. A tenant pasted from the console has no
+    // mapping; the Super Admin app checks those against its business list.
+    // Checked on create and whenever tenantId changes.
     function validTenantSlot(bid, d) {
       return d.tenantId is string && d.tenantId.size() <= 128
         && ((resource != null && resource.data.get('tenantId', null) == d.tenantId)
-            || d.tenantId != ''
-            || (exists(/databases/$(database)/documents/Tenants/_default)
+            || (d.tenantId != '' && tenantNotMappedElsewhere(bid, d.tenantId))
+            || (d.tenantId == ''
+                && exists(/databases/$(database)/documents/Tenants/_default)
                 && get(/databases/$(database)/documents/Tenants/_default).data.businessId == bid));
+    }
+
+    function tenantNotMappedElsewhere(bid, tenantId) {
+      let mapping = /databases/$(database)/documents/Tenants/$(tenantId);
+      return !exists(mapping) || get(mapping).data.get('businessId', '') == bid;
     }
 
     function validBusiness(bid) {
@@ -951,6 +972,17 @@ service cloud.firestore {
         && d.createdAt == request.time;
     }
 
+    // Admin-written entries (today only 'admin.activate': {keyLast4, email})
+    // keep `details` small: no map or list values (join() refuses them),
+    // text and number values of at most 2000 characters in all, and key
+    // names of at most 1000 characters in all. An admin, even of a
+    // locked business, can then not fill the log or the shared quota with
+    // near-1 MiB entries. Super Admin entries are not limited this way.
+    function smallAdminAuditDetails(details) {
+      return details.keys().join('').size() <= 1000
+        && details.values().join('').size() <= 2000;
+    }
+
     // -------------------------------------------------------------------------
     //  Platform settings and catalog (Super Admin)
     // -------------------------------------------------------------------------
@@ -1045,13 +1077,16 @@ service cloud.firestore {
 
     // receipt_{fy}: {next} = the next receipt number to hand out. The Super
     // Admin app reads and bumps it in the transaction that records a payment.
+    // A new year's counter is created only as {next: 2}, by the transaction
+    // that issues receipt 0001 (validReceiptNo), so a year never starts at a
+    // later number.
     match /PlatformCounters/{counterId} {
       allow get: if isSuperAdmin();
       allow list: if false;
       allow create: if isSuperAdmin()
         && counterId.matches('^receipt_[0-9]{2}-[0-9]{2}$')
         && request.resource.data.keys().hasOnly(['next'])
-        && request.resource.data.next is int && request.resource.data.next >= 1;
+        && request.resource.data.next == 2;
       allow update: if isSuperAdmin()
         && request.resource.data.keys().hasOnly(['next'])
         && request.resource.data.next == resource.data.next + 1;
@@ -1226,7 +1261,9 @@ service cloud.firestore {
         allow create: if validAuditEntry(request.resource.data)
           && request.resource.data.get('businessId', bid) == bid
           && ((request.resource.data.actorRole == 'superAdmin' && isSuperAdmin())
-              || (request.resource.data.actorRole == 'admin' && isAdminAfter(bid)));
+              || (request.resource.data.actorRole == 'admin'
+                  && smallAdminAuditDetails(request.resource.data.details)
+                  && isAdminAfter(bid)));
         allow update, delete: if false;
       }
 
@@ -1250,12 +1287,18 @@ service cloud.firestore {
       return /databases/$(database)/documents/Users/$(uid);
     }
 
+    // An admin the Super Admin removed from Babli in the new model
+    // (Businesses/babli/Admins/{uid}.status == 'removed') loses the legacy
+    // reads at once too: clients can not write the root Users role, so the
+    // removal could not revoke them otherwise.
     function isLegacyAdmin() {
       return isSignedIn()
         && tenantOfToken() == ''
         && request.auth.token.get('admin', false) == true
         && exists(legacyUserPath(request.auth.uid))
-        && get(legacyUserPath(request.auth.uid)).data.get('role', '') == 'admin';
+        && get(legacyUserPath(request.auth.uid)).data.get('role', '') == 'admin'
+        && !(exists(bizAdminPath('babli', request.auth.uid))
+             && get(bizAdminPath('babli', request.auth.uid)).data.get('status', '') == 'removed');
     }
 
     match /Products/{productId} {

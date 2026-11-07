@@ -76,6 +76,22 @@ describe('super-admin', () => {
     assert.match(again.stdout, /already an active Super Admin/);
   });
 
+  test('grant refuses an admin of the project-pool business; a shopper profile only warns (tools-5)', async () => {
+    const owner = await auth.createUser({ email: 'owner@example.com', password: 'Owner-Pass-123' });
+    await db.doc('Tenants/_default').set({ businessId: 'babli' });
+    await db.doc(`Businesses/babli/Users/${owner.uid}`).set({ firstName: 'Asha', email: 'owner@example.com', role: 'admin' });
+    const refused = await admin('super-admin', 'grant', 'owner@example.com');
+    assert.equal(refused.code, 6, refused.output);
+    assert.match(refused.stderr, /admin of business "babli"/);
+    assert.equal(await platformAdmin(owner.uid), null, 'nothing written');
+
+    await db.doc(`Businesses/babli/Users/${owner.uid}`).update({ role: '' });
+    const granted = await admin('super-admin', 'grant', 'owner@example.com');
+    assert.equal(granted.code, 0, granted.output);
+    assert.match(granted.stderr, /shopper profile/);
+    assert.equal((await platformAdmin(owner.uid)).active, true);
+  });
+
   test('revoke refuses the last active Super Admin, then works once there is another', async () => {
     const first = await auth.createUser({ email: 'first@example.com', password: 'First-Pass-123' });
     const second = await auth.createUser({ email: 'second@example.com', password: 'Second-Pass-123' });

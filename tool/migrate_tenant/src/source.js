@@ -1,6 +1,7 @@
 // Reading today's single-store data (the migration source) and the sign-in
 // accounts of the project-level pool.
 
+import { MIGRATION_RUNS, PLATFORM_ADMINS } from '../../admin/src/platform-model.js';
 import { FLAT_COLLECTIONS, KNOWN_ROOT_COLLECTIONS } from './plan.js';
 
 /** Docs of Users/{uid}/{name} only (collection groups also match Businesses/... paths). */
@@ -68,6 +69,42 @@ export async function existingBusinessUsers(db, businessId, uids) {
 export async function removedAdminUids(db, businessId) {
   const snapshot = await db.collection(`Businesses/${businessId}/Admins`).where('status', '==', 'removed').get();
   return new Set(snapshot.docs.map((doc) => doc.id));
+}
+
+/** uids with any PlatformAdmins/{uid} record (active or revoked). */
+export async function platformAdminUids(db) {
+  const snapshot = await db.collection(PLATFORM_ADMINS).get();
+  return new Set(snapshot.docs.map((doc) => doc.id));
+}
+
+/** The copy ledger of a run: MigrationRuns/{runId}/CopiedPaths/{n} = {businessId, paths}. */
+export const LEDGER_COLLECTION = 'CopiedPaths';
+const LEDGER_CHUNK = 2000;
+
+/**
+ * Every target path an earlier migrate run of [businessId] recorded as
+ * copied. A missing target in this set was deleted in the new app on purpose.
+ * @returns {Promise<Set<string>>}
+ */
+export async function ledgerPaths(db, businessId) {
+  const runs = await db.collection(MIGRATION_RUNS).where('kind', '==', 'migrate').get();
+  const paths = new Set();
+  for (const run of runs.docs) {
+    if (run.get('businessId') !== businessId) continue;
+    const chunks = await run.ref.collection(LEDGER_COLLECTION).get();
+    for (const chunk of chunks.docs) for (const p of chunk.get('paths') ?? []) paths.add(p);
+  }
+  return paths;
+}
+
+/** Writes the ledger of run [runId] in chunks of 2000 paths. */
+export async function writeLedger(db, runId, businessId, paths, { beforeWrite } = {}) {
+  const runRef = db.collection(MIGRATION_RUNS).doc(runId);
+  for (let i = 0; i < paths.length; i += LEDGER_CHUNK) {
+    beforeWrite?.();
+    const id = String(i / LEDGER_CHUNK).padStart(4, '0');
+    await runRef.collection(LEDGER_COLLECTION).doc(id).set({ businessId, paths: paths.slice(i, i + LEDGER_CHUNK) });
+  }
 }
 
 /** Every account of an Auth instance (1000 per page). */

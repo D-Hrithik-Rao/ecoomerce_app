@@ -29,8 +29,10 @@ class GeneratedKey {
 /// Everything the Super Admin app reads and writes. Every write follows the
 /// contracts in MULTI_BUSINESS_SPEC.md §0.1 (stamps, one batch or
 /// transaction per action) and logs a `PlatformAuditLog` entry (plus the
-/// business's `AuditLog` for business actions). Shoppers' Users, Orders,
-/// Cart and Favorites are never read.
+/// business's `AuditLog` for business actions; the business copy of a
+/// licence-key entry leaves out the key hash, which the business's admins
+/// can read there). Shoppers' Users, Orders, Cart and Favorites are never
+/// read.
 abstract class SuperAdminRepository {
   // ------------------------------------------------------------ Platform
 
@@ -42,6 +44,11 @@ abstract class SuperAdminRepository {
   Future<PlatformBranding> getBranding();
   Future<void> saveBranding(PlatformBranding branding);
   Future<PlatformDefaults> getDefaults();
+
+  /// `PlatformSettings/defaults` as it changes (the built-in defaults while
+  /// the document does not exist). The reminder days drive the dashboard's
+  /// AMC lists.
+  Stream<PlatformDefaults> watchDefaults();
   Future<void> saveDefaults(PlatformDefaults defaults);
 
   Stream<List<AuditEntry>> watchPlatformAudit({int limit = 200});
@@ -77,9 +84,21 @@ abstract class SuperAdminRepository {
   Stream<List<AmcPeriod>> watchPeriods(String businessId);
   Stream<List<AmcPayment>> watchPayments(String businessId);
 
-  /// Creates a period and refreshes the business's `amc` summary. Returns
-  /// the period id.
+  /// Creates a period and refreshes the business's `amc` summary in one
+  /// transaction. Refuses invalid dates and periods longer than
+  /// `AmcLogic.maxPeriodYears`. Returns the period id.
   Future<String> createPeriod(String businessId, {
+    required String startDate,
+    required String endDate,
+    required num amount,
+    String notes = '',
+  });
+
+  /// Corrects a period's dates, amount and notes and refreshes the `amc`
+  /// summary in one transaction, with an audit entry. The paid amount and
+  /// the payments stay as recorded (payments are immutable receipts); the
+  /// payment status is recomputed from the new amount.
+  Future<void> updatePeriod(String businessId, String periodId, {
     required String startDate,
     required String endDate,
     required num amount,

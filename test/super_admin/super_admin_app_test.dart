@@ -23,11 +23,16 @@ void main() {
       expect(superAdminRedirect(SuperAdminStatus.checking, u('/login')), '/loading');
     });
 
-    test('signed out or refused accounts only reach /login', () {
-      for (var path in ['/', '/businesses', '/businesses/acme?tab=keys', '/settings', '/activity', '/loading']) {
-        expect(superAdminRedirect(SuperAdminStatus.signedOut, u(path)), '/login', reason: path);
+    test('signed out or refused accounts only reach /login (remembering the page)', () {
+      for (var path in ['/businesses', '/businesses/acme?tab=keys', '/settings', '/activity']) {
+        for (var status in [SuperAdminStatus.signedOut, SuperAdminStatus.checkFailed]) {
+          expect(superAdminRedirect(status, u(path)), '/login?from=${Uri.encodeComponent(path)}', reason: '$status $path');
+        }
       }
+      expect(superAdminRedirect(SuperAdminStatus.signedOut, u('/')), '/login');
+      expect(superAdminRedirect(SuperAdminStatus.signedOut, u('/loading')), '/login');
       expect(superAdminRedirect(SuperAdminStatus.signedOut, u('/login')), isNull);
+      expect(superAdminRedirect(SuperAdminStatus.checkFailed, u('/login?from=%2Fsettings')), isNull);
     });
 
     test('a Super Admin leaves /login and /loading for the remembered page', () {

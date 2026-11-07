@@ -28,9 +28,18 @@ class _DashboardPageState extends State<DashboardPage> {
   final _repo = sl<SuperAdminRepository>();
   late final Stream<List<BusinessRecord>> _businesses = _repo.watchBusinesses();
   late final Stream<List<AuditEntry>> _recent = _repo.watchPlatformAudit(limit: 10);
+  late final Stream<PlatformDefaults> _defaults = _repo.watchDefaults();
 
   @override
   Widget build(BuildContext context) {
+    return StreamBuilder<PlatformDefaults>(
+      stream: _defaults,
+      // Built-in defaults until the document arrives (or when unreadable).
+      builder: (context, snap) => _build(context, snap.data ?? const PlatformDefaults()),
+    );
+  }
+
+  Widget _build(BuildContext context, PlatformDefaults defaults) {
     var palette = context.palette;
     return SaPage(
       title: 'Dashboard',
@@ -46,7 +55,9 @@ class _DashboardPageState extends State<DashboardPage> {
         loadingMessage: 'Loading businesses…',
         builder: (context, businesses) {
           var today = DateTime.now();
-          var summary = DashboardSummary.compute(businesses, today);
+          var summary = DashboardSummary.compute(businesses, today, defaults: defaults);
+          var window = summary.windowDays;
+          var due = {for (var b in summary.reminderDue) b.id};
           return SaPageBody(
             children: [
               SaWrapGrid(
@@ -61,7 +72,7 @@ class _DashboardPageState extends State<DashboardPage> {
                   StatCard(label: 'Active', value: '${summary.active}', icon: Icons.check_circle_outline, accent: palette.success),
                   StatCard(label: 'Locked', value: '${summary.locked}', icon: Icons.lock_outline_rounded, accent: palette.danger),
                   StatCard(
-                    label: 'AMC expiring (30 days)',
+                    label: 'AMC expiring ($window days)',
                     value: '${summary.expiring.length}',
                     icon: Icons.event_outlined,
                     accent: palette.warning,
@@ -73,10 +84,12 @@ class _DashboardPageState extends State<DashboardPage> {
               const SizedBox(height: 16),
               LayoutBuilder(builder: (context, constraints) {
                 var lists = [
-                  _AmcList(title: 'AMC expiring soon', businesses: summary.expiring, today: today,
-                    empty: 'No AMC ends in the next 30 days.'),
-                  _AmcList(title: 'AMC expired', businesses: summary.expired, today: today, empty: 'No expired AMC.'),
-                  _AmcList(title: 'AMC payment due', businesses: summary.unpaid, today: today, empty: 'Nothing unpaid.'),
+                  _AmcList(title: 'AMC expiring soon', businesses: summary.expiring, today: today, reminderDue: due,
+                    empty: window == 0 ? 'No AMC ends today.' : 'No AMC ends in the next $window days.'),
+                  _AmcList(title: 'AMC expired', businesses: summary.expired, today: today, reminderDue: due,
+                    empty: 'No expired AMC.'),
+                  _AmcList(title: 'AMC payment due', businesses: summary.unpaid, today: today, reminderDue: due,
+                    empty: 'Nothing unpaid.'),
                 ];
                 if (constraints.maxWidth < 900) {
                   return Column(children: [for (var l in lists) Padding(padding: const EdgeInsets.only(bottom: 12), child: l)]);
@@ -118,7 +131,17 @@ class _AmcList extends StatelessWidget {
   final DateTime today;
   final String empty;
 
-  const _AmcList({required this.title, required this.businesses, required this.today, required this.empty});
+  /// Ids of the businesses whose reminder is due today (from the reminder
+  /// days in Platform settings).
+  final Set<String> reminderDue;
+
+  const _AmcList({
+    required this.title,
+    required this.businesses,
+    required this.today,
+    required this.empty,
+    this.reminderDue = const {},
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -134,7 +157,7 @@ class _AmcList extends StatelessWidget {
                   dense: true,
                   contentPadding: EdgeInsets.zero,
                   title: Text(b.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                  subtitle: Text(_subtitle(b)),
+                  subtitle: Text(reminderDue.contains(b.id) ? '${_subtitle(b)} · Reminder due today' : _subtitle(b)),
                   trailing: PaymentStatusPill(status: b.amc.paymentStatus),
                   onTap: () => context.go(SuperAdminRoutes.business(b.id, tab: 'amc')),
                 ),

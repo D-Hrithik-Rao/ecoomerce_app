@@ -33,6 +33,8 @@ class _AmcTabState extends State<AmcTab> {
   late final Stream<PlatformBranding> _branding = _repo.watchBranding();
   PlatformBranding _brandingValue = const PlatformBranding();
   StreamSubscription<PlatformBranding> ? _brandingSub;
+  StreamSubscription<PlatformDefaults> ? _defaultsSub;
+  int _window = AmcLogic.reminderWindowDays(const PlatformDefaults().reminderDaysBefore);
 
   String get _bid => widget.business.id;
 
@@ -40,15 +42,61 @@ class _AmcTabState extends State<AmcTab> {
   void initState() {
     super.initState();
     _brandingSub = _branding.listen((b) => _brandingValue = b, onError: (_) {});
+    _defaultsSub = _repo.watchDefaults().listen(
+      (d) {
+        var window = AmcLogic.reminderWindowDays(d.reminderDaysBefore);
+        if (mounted && window != _window) setState(() => _window = window);
+      },
+      onError: (Object _) {},
+    );
   }
 
   @override
   void dispose() {
     _brandingSub?.cancel();
+    _defaultsSub?.cancel();
     super.dispose();
   }
 
-  Future<void> _newPeriod({AmcPeriod ? renewOf}) async {
+  /// Asks before saving a period whose dates overlap another one (usually a
+  /// typo; the summary follows the period with the latest end date).
+  Future<bool> _confirmOverlap(List<AmcPeriod> periods, _PeriodInput input, {String ? exceptId}) async {
+    var clashes = periods
+      .where((p) => p.id != exceptId && AmcLogic.overlaps(input.startDate, input.endDate, p.startDate, p.endDate))
+      .toList();
+    if (clashes.isEmpty) return true;
+    return showConfirmDialog(
+      context,
+      title: 'Periods overlap',
+      message: '${_d(input.startDate)} – ${_d(input.endDate)} overlaps '
+        '${clashes.map((p) => '${_d(p.startDate)} – ${_d(p.endDate)}').join(', ')}. Save anyway?',
+      confirmLabel: 'Save anyway',
+    );
+  }
+
+  Future<void> _editPeriod(List<AmcPeriod> periods, AmcPeriod period) async {
+    var result = await showDialog<_PeriodInput>(
+      context: context,
+      builder: (_) => _PeriodDialog(
+        title: 'Edit AMC period',
+        startDate: period.startDate,
+        endDate: period.endDate,
+        amount: period.amount,
+        notes: period.notes,
+        hint: 'Correct a wrong date or amount. Payments already recorded '
+          '(${AdminFormat.currency(period.paidAmount)}) stay as they are.',
+      ),
+    );
+    if (result == null || !mounted) return;
+    if (!await _confirmOverlap(periods, result, exceptId: period.id) || !mounted) return;
+    await runSaAction(
+      context,
+      () => _repo.updatePeriod(_bid, period.id, startDate: result.startDate, endDate: result.endDate, amount: result.amount, notes: result.notes),
+      success: 'Period updated',
+    );
+  }
+
+  Future<void> _newPeriod(List<AmcPeriod> periods, {AmcPeriod ? renewOf}) async {
     var today = DateTime.now();
     String start;
     String end;
@@ -70,6 +118,7 @@ class _AmcTabState extends State<AmcTab> {
       ),
     );
     if (result == null || !mounted) return;
+    if (!await _confirmOverlap(periods, result) || !mounted) return;
     await runSaAction(
       context,
       () => _repo.createPeriod(_bid, startDate: result.startDate, endDate: result.endDate, amount: result.amount, notes: result.notes),
@@ -80,6 +129,18 @@ class _AmcTabState extends State<AmcTab> {
   Future<void> _recordPayment(AmcPeriod period) async {
     var result = await showDialog<_PaymentInput>(context: context, builder: (_) => _PaymentDialog(period: period));
     if (result == null || !mounted) return;
+    // Payments can not be edited or deleted (they are receipts), so a typo
+    // such as 50000 for 5000 is caught here.
+    if (result.amount > period.outstanding) {
+      var confirmed = await showConfirmDialog(
+        context,
+        title: 'More than the outstanding amount',
+        message: '${AdminFormat.currency(result.amount)} is more than the ${AdminFormat.currency(period.outstanding)} '
+          'outstanding for this period. Payments can not be changed once recorded. Record it anyway?',
+        confirmLabel: 'Record anyway',
+      );
+      if (!confirmed || !mounted) return;
+    }
     String ? receipt;
     var ok = await runSaAction(context, () async {
       receipt = await _repo.recordPayment(
@@ -121,7 +182,7 @@ class _AmcTabState extends State<AmcTab> {
       stream: _periods,
       builder: (context, periods) {
         var current = AmcLogic.currentPeriod<AmcPeriod>(periods, endDate: (p) => p.endDate, startDate: (p) => p.startDate);
-        var state = current == null ? 'none' : AmcLogic.state(current.endDate, today);
+        var state = current == null ? 'none' : AmcLogic.state(current.endDate, today, windowDays: _window);
         var left = current == null ? null : AmcLogic.daysLeft(current.endDate, today);
         return SaPageBody(
           children: [
@@ -174,13 +235,13 @@ class _AmcTabState extends State<AmcTab> {
                 if (current != null)
                   OutlinedButton.icon(
                     key: const ValueKey('renew-amc'),
-                    onPressed: () => _newPeriod(renewOf: current),
+                    onPressed: () => _newPeriod(periods, renewOf: current),
                     icon: const Icon(Icons.autorenew_rounded),
                     label: const Text('Renew'),
                   ),
                 FilledButton.icon(
                   key: const ValueKey('new-period'),
-                  onPressed: () => _newPeriod(),
+                  onPressed: () => _newPeriod(periods),
                   icon: const Icon(Icons.add_rounded),
                   label: const Text('New period'),
                 ),
@@ -195,7 +256,7 @@ class _AmcTabState extends State<AmcTab> {
                       AdminDataColumn(label: 'Paid', numeric: true, cell: (context, p) => Text(AdminFormat.currency(p.paidAmount))),
                       AdminDataColumn(label: 'Status', cell: (context, p) => PaymentStatusPill(status: p.paymentStatus)),
                       AdminDataColumn(label: 'Payment link', cell: (context, p) => Text(p.paymentLinkUrl.isEmpty ? '—' : 'Set')),
-                      AdminDataColumn(label: '', cell: (context, p) => _periodActions(p)),
+                      AdminDataColumn(label: '', cell: (context, p) => _periodActions(p, periods)),
                     ],
                     cardBuilder: (context, p) => Card(
                       child: Padding(
@@ -216,7 +277,7 @@ class _AmcTabState extends State<AmcTab> {
                               '${p.notes.isEmpty ? '' : ' · ${p.notes}'}',
                               style: TextStyle(color: palette.textMuted, fontSize: 13),
                             ),
-                            _periodActions(p),
+                            _periodActions(p, periods, wrap: true),
                           ],
                         ),
                       ),
@@ -266,18 +327,24 @@ class _AmcTabState extends State<AmcTab> {
     );
   }
 
-  Widget _periodActions(AmcPeriod p) {
-    return Wrap(
-      spacing: 4,
-      children: [
-        TextButton(
-          key: ValueKey('record-payment-${p.id}'),
-          onPressed: p.outstanding > 0 ? () => _recordPayment(p) : null,
-          child: const Text('Record payment'),
-        ),
-        TextButton(onPressed: () => _paymentLink(p), child: Text(p.paymentLinkUrl.isEmpty ? 'Add payment link' : 'Payment link')),
-      ],
-    );
+  /// The period's actions: one row in the table (a wrapping cell would
+  /// overflow the fixed row height), wrapping on the narrow-screen cards.
+  Widget _periodActions(AmcPeriod p, List<AmcPeriod> periods, {bool wrap = false}) {
+    var actions = [
+      TextButton(
+        key: ValueKey('record-payment-${p.id}'),
+        onPressed: p.outstanding > 0 ? () => _recordPayment(p) : null,
+        child: const Text('Record payment'),
+      ),
+      TextButton(onPressed: () => _paymentLink(p), child: Text(p.paymentLinkUrl.isEmpty ? 'Add payment link' : 'Payment link')),
+      TextButton(
+        key: ValueKey('edit-period-${p.id}'),
+        onPressed: () => _editPeriod(periods, p),
+        child: const Text('Edit'),
+      ),
+    ];
+    if (wrap) return Wrap(spacing: 4, children: actions);
+    return Row(mainAxisSize: MainAxisSize.min, children: actions);
   }
 
   static String _d(String iso) => AdminFormat.date(AmcLogic.parseDate(iso));
@@ -298,8 +365,17 @@ class _PeriodDialog extends StatefulWidget {
   final String startDate;
   final String endDate;
   final num ? amount;
+  final String notes;
+  final String ? hint;
 
-  const _PeriodDialog({required this.title, required this.startDate, required this.endDate, this.amount});
+  const _PeriodDialog({
+    required this.title,
+    required this.startDate,
+    required this.endDate,
+    this.amount,
+    this.notes = '',
+    this.hint,
+  });
 
   @override
   State<_PeriodDialog> createState() => _PeriodDialogState();
@@ -310,7 +386,7 @@ class _PeriodDialogState extends State<_PeriodDialog> {
   late final _start = TextEditingController(text: widget.startDate);
   late final _end = TextEditingController(text: widget.endDate);
   late final _amount = TextEditingController(text: widget.amount == null ? '' : _num(widget.amount!));
-  final _notes = TextEditingController();
+  late final _notes = TextEditingController(text: widget.notes);
 
   static String _num(num n) => n == n.truncate() ? n.toInt().toString() : n.toString();
 
@@ -338,6 +414,10 @@ class _PeriodDialogState extends State<_PeriodDialog> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  if (widget.hint != null) ...[
+                    SaHint(widget.hint!),
+                    const SizedBox(height: 12),
+                  ],
                   _DateField(controller: _start, label: 'Start date', validator: _dateError, fieldKey: const ValueKey('period-start')),
                   const SizedBox(height: 12),
                   _DateField(
@@ -348,7 +428,8 @@ class _PeriodDialogState extends State<_PeriodDialog> {
                       var error = _dateError(v);
                       if (error != null) return error;
                       if (v!.trim().compareTo(_start.text.trim()) < 0) return 'Must not be before the start date';
-                      return null;
+                      if (AmcLogic.parseDate(_start.text) == null) return null;
+                      return AmcLogic.periodError(_start.text.trim(), v.trim(), 0);
                     },
                   ),
                   const SizedBox(height: 12),

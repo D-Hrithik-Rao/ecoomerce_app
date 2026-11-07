@@ -1,5 +1,6 @@
 import 'package:babli_fashion/core/configs/theme/theme_preferences.dart';
 import 'package:babli_fashion/core/di/locator.dart';
+import 'package:babli_fashion/data/super_admin/super_admin_auth_service.dart';
 import 'package:babli_fashion/presentation/super_admin/session/super_admin_session.dart';
 import 'package:babli_fashion/presentation/super_admin/super_admin_app.dart';
 import 'package:babli_fashion/presentation/super_admin/super_admin_router.dart';
@@ -56,11 +57,12 @@ Future<void> pumpApp(
   String initialLocation = SuperAdminRoutes.dashboard,
   Size size = const Size(1400, 1000),
   ThemeMode themeMode = ThemeMode.light,
+  SuperAdminAuthService ? authService,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
-  await initializeSuperAdminDependencies(firestore: db, auth: auth);
+  await initializeSuperAdminDependencies(firestore: db, auth: auth, authService: authService);
   SharedPreferences.setMockInitialValues({ThemePreferences.storageKey: themeMode.name});
   var prefs = ThemePreferences(await SharedPreferences.getInstance());
   await tester.pumpWidget(SuperAdminApp(

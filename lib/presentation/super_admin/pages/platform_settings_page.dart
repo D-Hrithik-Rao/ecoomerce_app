@@ -236,7 +236,10 @@ class _DefaultsFormState extends State<_DefaultsForm> {
                 controller: _days,
                 decoration: const InputDecoration(
                   labelText: 'Reminder days before AMC expiry',
-                  helperText: 'Comma-separated, up to 10, e.g. 30, 15, 7, 1, 0. Used for the reminder lists (sent by hand on the free plan).',
+                  helperText: 'Comma-separated, up to 10, e.g. 30, 15, 7, 1, 0. The largest is the "AMC expiring" window of the '
+                    'dashboard and the businesses list; on these days the business is marked "Reminder due today" '
+                    '(reminders are sent by hand on the free plan).',
+                  helperMaxLines: 4,
                 ),
                 validator: (v) => parseDays(v ?? '') == null ? 'Whole numbers 0-365, at most 10' : null,
               ),
@@ -244,7 +247,11 @@ class _DefaultsFormState extends State<_DefaultsForm> {
               TextFormField(
                 controller: _repeat,
                 keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: 'Repeat reminders every (days) after expiry'),
+                decoration: const InputDecoration(
+                  labelText: 'Repeat reminders every (days) after expiry',
+                  helperText: 'An expired AMC is marked "Reminder due today" the day after it ends and then every this many days.',
+                  helperMaxLines: 3,
+                ),
                 validator: (v) => _intRange(v, 1, 365),
               ),
               const SizedBox(height: 12),

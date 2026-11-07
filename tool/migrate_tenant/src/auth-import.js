@@ -6,8 +6,25 @@
 const IMPORT_CHUNK = 1000;
 const SKIPPED_PROVIDERS = new Set(['password', 'phone']);
 
+/**
+ * What listUsers returns instead of the hash and salt when the credential may
+ * not read password hashes: base64 of "REDACTED".
+ */
+export const REDACTED_HASH = 'UkVEQUNURUQ=';
+
 function hasPasswordSignIn(user) {
   return Boolean(user.passwordHash) || (user.providerData ?? []).some((provider) => provider.providerId === 'password');
+}
+
+/** True when the account carries a real password hash and salt (not empty, not the redacted placeholder). */
+export function hasUsableHash(user) {
+  const usable = (value) => typeof value === 'string' && value !== '' && value !== REDACTED_HASH;
+  return usable(user.passwordHash) && usable(user.passwordSalt);
+}
+
+/** Password accounts whose hash cannot be carried over (redacted or missing hash or salt). */
+export function unusableHashUsers(users) {
+  return users.filter((user) => hasPasswordSignIn(user) && !hasUsableHash(user)).map((user) => ({ uid: user.uid, email: user.email ?? null }));
 }
 
 function compact(object) {
@@ -34,25 +51,26 @@ export function importRecord(user, { withHash }) {
       uid: provider.uid, providerId: provider.providerId, email: provider.email, displayName: provider.displayName, photoURL: provider.photoURL,
     }));
   if (providers.length > 0) record.providerData = providers;
-  if (withHash && user.passwordHash) {
+  if (withHash && hasUsableHash(user)) {
     record.passwordHash = Buffer.from(user.passwordHash, 'base64');
-    record.passwordSalt = Buffer.from(user.passwordSalt ?? '', 'base64');
+    record.passwordSalt = Buffer.from(user.passwordSalt, 'base64');
   }
   return record;
 }
 
 /**
  * Which accounts to import: everyone in the project pool except the Super
- * Admins (they stay at project level), skipping accounts already in the
- * tenant unless force.
+ * Admins (they stay at project level). Accounts already in the tenant are
+ * never imported again, not even with --force: their tenant record (a
+ * password changed in the new app, for example) is the newer one.
  */
-export function planAuthImport(projectUsers, { excludeUids = new Set(), existingInTenant = new Set(), force = false, withHash = false }) {
+export function planAuthImport(projectUsers, { excludeUids = new Set(), existingInTenant = new Set(), withHash = false }) {
   const candidates = projectUsers.filter((user) => !excludeUids.has(user.uid));
   const excluded = projectUsers.filter((user) => excludeUids.has(user.uid)).map((user) => ({ uid: user.uid, email: user.email ?? null }));
   const already = candidates.filter((user) => existingInTenant.has(user.uid));
-  const toImport = force ? candidates : candidates.filter((user) => !existingInTenant.has(user.uid));
+  const toImport = candidates.filter((user) => !existingInTenant.has(user.uid));
   const needReset = toImport
-    .filter((user) => hasPasswordSignIn(user) && !(withHash && user.passwordHash))
+    .filter((user) => hasPasswordSignIn(user) && !(withHash && hasUsableHash(user)))
     .map((user) => ({ uid: user.uid, email: user.email ?? null }));
   return { toImport, excluded, alreadyInTenant: already.map((user) => user.uid), needReset };
 }

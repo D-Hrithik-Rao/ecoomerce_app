@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:babli_fashion/core/configs/theme/theme_extensions.dart';
 import 'package:babli_fashion/core/di/locator.dart';
 import 'package:babli_fashion/domain/super_admin/entities/business.dart';
+import 'package:babli_fashion/domain/super_admin/entities/records.dart';
 import 'package:babli_fashion/domain/super_admin/logic/amc_logic.dart';
 import 'package:babli_fashion/domain/super_admin/logic/dashboard_summary.dart';
 import 'package:babli_fashion/domain/super_admin/repository/super_admin_repository.dart';
@@ -30,9 +33,26 @@ class _BusinessesPageState extends State<BusinessesPage> {
   final _search = TextEditingController();
   _StatusFilter _status = _StatusFilter.all;
   AmcFilter _amc = AmcFilter.all;
+  StreamSubscription<PlatformDefaults> ? _defaultsSub;
+
+  /// "Expiring" window: the largest reminder day of Platform settings.
+  int _window = AmcLogic.reminderWindowDays(const PlatformDefaults().reminderDaysBefore);
+
+  @override
+  void initState() {
+    super.initState();
+    _defaultsSub = sl<SuperAdminRepository>().watchDefaults().listen(
+      (d) {
+        var window = AmcLogic.reminderWindowDays(d.reminderDaysBefore);
+        if (mounted && window != _window) setState(() => _window = window);
+      },
+      onError: (Object _) {},
+    );
+  }
 
   @override
   void dispose() {
+    _defaultsSub?.cancel();
     _search.dispose();
     super.dispose();
   }
@@ -53,10 +73,11 @@ class _BusinessesPageState extends State<BusinessesPage> {
         loadingMessage: 'Loading businesses…',
         builder: (context, all) {
           var today = DateTime.now();
+          var window = _window;
           var rows = all.where((b) {
             if (_status == _StatusFilter.active && b.isLocked) return false;
             if (_status == _StatusFilter.locked && !b.isLocked) return false;
-            return DashboardSummary.matchesAmcFilter(b, _amc, today) && DashboardSummary.matchesSearch(b, _search.text);
+            return DashboardSummary.matchesAmcFilter(b, _amc, today, windowDays: window) && DashboardSummary.matchesSearch(b, _search.text);
           }).toList();
           return SaPageBody(
             children: [
@@ -85,13 +106,13 @@ class _BusinessesPageState extends State<BusinessesPage> {
                     label: 'AMC',
                     value: _amc,
                     defaultValue: AmcFilter.all,
-                    options: const [
-                      FilterOption(AmcFilter.all, 'All'),
-                      FilterOption(AmcFilter.ok, 'OK'),
-                      FilterOption(AmcFilter.expiring, 'Expiring (30 days)'),
-                      FilterOption(AmcFilter.expired, 'Expired'),
-                      FilterOption(AmcFilter.none, 'No AMC'),
-                      FilterOption(AmcFilter.unpaid, 'Payment due'),
+                    options: [
+                      const FilterOption(AmcFilter.all, 'All'),
+                      const FilterOption(AmcFilter.ok, 'OK'),
+                      FilterOption(AmcFilter.expiring, 'Expiring ($window days)'),
+                      const FilterOption(AmcFilter.expired, 'Expired'),
+                      const FilterOption(AmcFilter.none, 'No AMC'),
+                      const FilterOption(AmcFilter.unpaid, 'Payment due'),
                     ],
                     onSelected: (v) => setState(() => _amc = v),
                   ),
@@ -145,13 +166,13 @@ class _BusinessesPageState extends State<BusinessesPage> {
                       ),
                     ),
                     AdminDataColumn(label: 'Status', cell: (context, b) => BusinessStatusPill(status: b.status, lockMode: b.lockMode)),
-                    AdminDataColumn(label: 'AMC', cell: (context, b) => AmcStatePill(state: DashboardSummary.amcStateOf(b, today))),
+                    AdminDataColumn(label: 'AMC', cell: (context, b) => AmcStatePill(state: DashboardSummary.amcStateOf(b, today, windowDays: window))),
                     AdminDataColumn(label: 'AMC ends', cell: (context, b) => Text(AdminFormat.date(AmcLogic.parseDate(b.amc.endDate)))),
                     AdminDataColumn(label: 'Payment', cell: (context, b) => PaymentStatusPill(status: b.amc.paymentStatus)),
                     AdminDataColumn(label: 'Tenant', cell: (context, b) => Text(b.profile.tenantId.isEmpty ? '(project pool)' : b.profile.tenantId)),
                     AdminDataColumn(label: 'Contact', cell: (context, b) => Text(b.profile.contact.email.isEmpty ? b.profile.contact.phone : b.profile.contact.email)),
                   ],
-                  cardBuilder: (context, b) => _BusinessCard(business: b, today: today),
+                  cardBuilder: (context, b) => _BusinessCard(business: b, today: today, windowDays: window),
                 ),
               const SizedBox(height: 72),
             ],
@@ -165,8 +186,9 @@ class _BusinessesPageState extends State<BusinessesPage> {
 class _BusinessCard extends StatelessWidget {
   final BusinessRecord business;
   final DateTime today;
+  final int windowDays;
 
-  const _BusinessCard({required this.business, required this.today});
+  const _BusinessCard({required this.business, required this.today, required this.windowDays});
 
   @override
   Widget build(BuildContext context) {
@@ -197,7 +219,7 @@ class _BusinessCard extends StatelessWidget {
                       runSpacing: 6,
                       children: [
                         BusinessStatusPill(status: b.status, lockMode: b.lockMode),
-                        AmcStatePill(state: DashboardSummary.amcStateOf(b, today)),
+                        AmcStatePill(state: DashboardSummary.amcStateOf(b, today, windowDays: windowDays)),
                         if (b.amc.paymentStatus.isNotEmpty) PaymentStatusPill(status: b.amc.paymentStatus),
                       ],
                     ),

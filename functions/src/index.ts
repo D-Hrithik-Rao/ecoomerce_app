@@ -7,7 +7,8 @@
  * use them only when built with FUNCTIONS_ENABLED=true.
  *
  * Callables (region REGION in src/config.ts). The caller must be an admin
- * of the business its token tenant maps to (Tenants/{tenantId or _default}):
+ * of the business its token tenant maps to (Tenants/{tenantId or _default},
+ * or else the single business with that tenantId; see adminGuard.ts):
  * Businesses/{bid}/Users/{uid}.role == 'admin', token tenant ==
  * Businesses/{bid}.tenantId, and the business active.
  *   setUserAccountStatus({uid, status})   -> {uid, status, authDisabled}

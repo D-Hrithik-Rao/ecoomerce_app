@@ -10,7 +10,7 @@ import { describe, test } from 'node:test';
 import { GeoPoint, Timestamp } from 'firebase-admin/firestore';
 
 import { createIo } from '../../src/cli.js';
-import { actionFor, differenceLines, summarize } from '../../src/doc-sync.js';
+import { actionFor, differenceLines, markDeleted, summarize } from '../../src/doc-sync.js';
 import { CliError, ExitCode } from '../../src/errors.js';
 import { differingFields, firestoreEqual, toJsonValue } from '../../src/firestore-values.js';
 import { isPlatformCommand, parsePlatformArgs } from '../../src/platform-args.js';
@@ -165,9 +165,18 @@ describe('sync planner', () => {
     assert.equal(actionFor(item('present', 'ifAbsent'), { force: true }), 'skip');
   });
 
+  test('a missing target copied by an earlier run is "deleted" and never created again (tools-2)', () => {
+    const planned = markDeleted([item('missing'), { ...item('missing'), path: 'C/gone' }, item('identical')], new Set(['C/gone', 'C/identical']));
+    assert.deepEqual(planned.map((entry) => entry.status), ['missing', 'deleted', 'identical']);
+    assert.equal(actionFor(planned[1], { force: true }), 'skip');
+    assert.equal(summarize(planned).C.deleted, 1);
+    assert.equal(summarize(planned).C.created, 1);
+    assert.deepEqual(differenceLines(planned), []);
+  });
+
   test('summary and difference report', () => {
     const planned = [item('missing'), item('identical'), item('different'), item('present', 'ifAbsent')];
-    assert.deepEqual(summarize(planned, { force: true }).C, { total: 4, created: 1, identical: 1, different: 1, overwritten: 1, present: 1 });
+    assert.deepEqual(summarize(planned, { force: true }).C, { total: 4, created: 1, identical: 1, different: 1, overwritten: 1, present: 1, deleted: 0 });
     assert.match(differenceLines(planned)[0], /C\/different: differs in x -> kept \(use --force/);
   });
 });
@@ -226,6 +235,7 @@ class FakeDb {
         this.docs.set(ref.path, data);
       }),
       update: (ref, data) => ops.push(() => this.docs.set(ref.path, { ...this.docs.get(ref.path), ...data })),
+      delete: (ref) => ops.push(() => this.docs.delete(ref.path)),
       commit: async () => ops.forEach((op) => op()),
     };
   }
@@ -274,6 +284,16 @@ describe('tenant create (fakes)', () => {
     const { session } = tenantSession({ docs });
     await runTenantCreate(session, args({ force: true }));
     assert.equal(session.db.docs.get('Businesses/acme').tenantId, 'acme-abc12');
+  });
+
+  test('--force on a business that leaves the project pool also frees Tenants/_default (tools-6)', async () => {
+    const docs = { 'Businesses/acme': { businessId: 'acme', tenantId: '' }, 'Tenants/_default': { businessId: 'acme' } };
+    const { session, stdout } = tenantSession({ docs });
+    await runTenantCreate(session, args({ force: true }));
+    assert.equal(session.db.docs.get('Businesses/acme').tenantId, 'acme-abc12');
+    assert.deepEqual(session.db.docs.get('Tenants/acme-abc12'), { businessId: 'acme' });
+    assert.equal(session.db.docs.has('Tenants/_default'), false, 'the pool slot no longer names the business');
+    assert.match(stdout.text(), /delete Tenants\/_default/);
   });
 
   test('a business that already has a tenant is left alone', async () => {

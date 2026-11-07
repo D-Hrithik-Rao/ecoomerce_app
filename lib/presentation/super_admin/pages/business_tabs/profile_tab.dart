@@ -64,16 +64,22 @@ class _ProfileTabState extends State<ProfileTab> {
     if (mounted) setState(() => _saving = false);
   }
 
+  /// Locks the business, or (when it is already locked) changes the lock
+  /// mode and reason in place: no unlock in between, so moving from "Admin
+  /// panel only" to "Admin panel and store" never reopens the admin panel.
   Future<void> _lock() async {
+    var b = widget.business;
     var result = await showDialog<({String mode, String reason})>(
       context: context,
-      builder: (_) => const _LockDialog(),
+      builder: (_) => b.isLocked
+        ? _LockDialog(initialMode: b.lockMode, initialReason: b.lockReason, changing: true)
+        : const _LockDialog(),
     );
     if (result == null || !mounted) return;
     await runSaAction(
       context,
-      () => _repo.setLock(widget.business.id, locked: true, mode: result.mode, reason: result.reason),
-      success: 'Business locked',
+      () => _repo.setLock(b.id, locked: true, mode: result.mode, reason: result.reason),
+      success: b.isLocked ? 'Lock changed' : 'Business locked',
     );
   }
 
@@ -103,11 +109,23 @@ class _ProfileTabState extends State<ProfileTab> {
               AdminSection(
                 title: 'Access',
                 trailing: b.isLocked
-                  ? FilledButton.icon(
-                      key: const ValueKey('unlock-business'),
-                      onPressed: _unlock,
-                      icon: const Icon(Icons.lock_open_rounded),
-                      label: const Text('Unlock'),
+                  ? Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        OutlinedButton.icon(
+                          key: const ValueKey('change-lock'),
+                          onPressed: _lock,
+                          icon: const Icon(Icons.edit_outlined),
+                          label: const Text('Change lock'),
+                        ),
+                        FilledButton.icon(
+                          key: const ValueKey('unlock-business'),
+                          onPressed: _unlock,
+                          icon: const Icon(Icons.lock_open_rounded),
+                          label: const Text('Unlock'),
+                        ),
+                      ],
                     )
                   : OutlinedButton.icon(
                       key: const ValueKey('lock-business'),
@@ -156,15 +174,19 @@ class _ProfileTabState extends State<ProfileTab> {
 }
 
 class _LockDialog extends StatefulWidget {
-  const _LockDialog();
+  final String initialMode;
+  final String initialReason;
+  final bool changing;
+
+  const _LockDialog({this.initialMode = 'admin', this.initialReason = '', this.changing = false});
 
   @override
   State<_LockDialog> createState() => _LockDialogState();
 }
 
 class _LockDialogState extends State<_LockDialog> {
-  final _reason = TextEditingController();
-  String _mode = 'admin';
+  late final _reason = TextEditingController(text: widget.initialReason);
+  late String _mode = widget.initialMode == 'all' ? 'all' : 'admin';
 
   @override
   void dispose() {
@@ -177,7 +199,7 @@ class _LockDialogState extends State<_LockDialog> {
     var canLock = _reason.text.trim().isNotEmpty;
     return AdminFormTheme(
       child: AlertDialog(
-        title: const Text('Lock business'),
+        title: Text(widget.changing ? 'Change lock' : 'Lock business'),
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -221,7 +243,7 @@ class _LockDialogState extends State<_LockDialog> {
           FilledButton(
             key: const ValueKey('lock-confirm'),
             onPressed: canLock ? () => Navigator.of(context).pop((mode: _mode, reason: _reason.text.trim())) : null,
-            child: const Text('Lock'),
+            child: Text(widget.changing ? 'Save lock' : 'Lock'),
           ),
         ],
       ),

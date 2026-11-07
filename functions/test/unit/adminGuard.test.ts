@@ -96,6 +96,10 @@ describe('createBusinessAdminGuard (assertBusinessAdmin)', () => {
       calls.push(`tenant:${key}`);
       return tenants[key] ?? null;
     },
+    async findBusinessesByTenant(tenantId) {
+      calls.push(`find:${tenantId}`);
+      return Object.entries(businesses).filter(([, info]) => info.tenantId === tenantId).map(([bid]) => bid).slice(0, 2);
+    },
     async getBusiness(bid) {
       calls.push(`business:${bid}`);
       return businesses[bid] ?? null;
@@ -169,13 +173,79 @@ describe('createBusinessAdminGuard (assertBusinessAdmin)', () => {
     assert.equal((await assertBusinessAdmin(request('lou', { tenant: 't-locked' }))).bid, 'locked');
   });
 
+  it('stays strict for the project pool: without Tenants/_default no business is looked up by tenantId', async () => {
+    const lookups: string[] = [];
+    const strict = createBusinessAdminGuard({
+      getTenantBusiness: async () => null,
+      findBusinessesByTenant: async (tenantId) => { lookups.push(tenantId); return ['babli']; },
+      getBusiness: async () => ({ tenantId: '' }),
+      getProfileRole: async () => 'admin',
+      getAccount: async () => ({ disabled: false }),
+    });
+    await rejectsWith(strict(request('alice')), 'permission-denied', MESSAGES.onlyAdmins);
+    assert.deepEqual(lookups, []);
+  });
+
   it('propagates lookup failures (they become an internal error with a message)', async () => {
     const failing = createBusinessAdminGuard({
       getTenantBusiness: async () => 'babli',
+      findBusinessesByTenant: async () => [],
       getBusiness: async () => ({ tenantId: '' }),
       getProfileRole: async () => 'admin',
       getAccount: async () => { throw new Error('auth down'); },
     });
     await assert.rejects(failing(request('alice')), /auth down/);
+  });
+});
+
+describe('assertBusinessAdmin without a Tenants mapping (tenant made in the console, or tenantId changed later)', () => {
+  // The Super Admin app writes only Businesses/{bid}.tenantId; Tenants/{tenantId}
+  // is tool-only. 'acme' uses console tenant 't-console' (no mapping); 'moved' was
+  // switched from 't-old' to 't-new' (the old mapping is left behind, no new one);
+  // 'dup1' and 'dup2' both claim 't-dup'.
+  const tenants: Record<string, string> = { _default: 'babli', 't-old': 'moved' };
+  const businesses: Record<string, BusinessInfo> = {
+    babli: { tenantId: '' },
+    acme: { tenantId: 't-console' },
+    moved: { tenantId: 't-new' },
+    dup1: { tenantId: 't-dup' },
+    dup2: { tenantId: 't-dup' },
+    locked: { tenantId: 't-locked', status: 'locked' },
+  };
+  const roles: Record<string, unknown> = {
+    'acme/zoe': 'admin', 'acme/sam': undefined, 'moved/max': 'admin', 'dup1/dan': 'admin', 'locked/lou': 'admin',
+  };
+  const accounts: Record<string, CallerAccount> = {
+    't-console/zoe': { disabled: false }, 't-console/sam': { disabled: false }, 't-new/max': { disabled: false },
+    't-old/max': { disabled: false }, 't-dup/dan': { disabled: false }, 't-locked/lou': { disabled: false },
+  };
+  const guard = createBusinessAdminGuard({
+    getTenantBusiness: async (key) => tenants[key] ?? null,
+    findBusinessesByTenant: async (tenantId) =>
+      Object.entries(businesses).filter(([, info]) => info.tenantId === tenantId).map(([bid]) => bid).slice(0, 2),
+    getBusiness: async (bid) => businesses[bid] ?? null,
+    getProfileRole: async (bid, uid) => roles[`${bid}/${uid}`],
+    getAccount: async (tenantId, uid) => accounts[`${tenantId}/${uid}`] ?? null,
+  });
+  const request = (uid: string, tenant: string) => ({
+    auth: { uid, token: { auth_time: NOW_S, firebase: { tenant } } as never, rawToken: 'raw' },
+  });
+  const refused = (promise: Promise<unknown>, message: string = MESSAGES.onlyAdmins) =>
+    assert.rejects(promise, (error: unknown) => error instanceof HttpsError && error.code === 'permission-denied' && error.message === message);
+
+  it('finds the business whose tenantId is the token tenant', async () => {
+    assert.deepEqual(await guard(request('zoe', 't-console'), { write: true }), { uid: 'zoe', bid: 'acme', tenantId: 't-console' });
+  });
+
+  it('follows a tenantId change made in the Super Admin app; the stale mapping grants nothing', async () => {
+    assert.equal((await guard(request('max', 't-new'))).bid, 'moved');
+    await refused(guard(request('max', 't-old')));
+  });
+
+  it('still requires the admin role, an active business for writes, and exactly one business per tenant', async () => {
+    await refused(guard(request('sam', 't-console')));
+    await refused(guard(request('lou', 't-locked'), { write: true }), MESSAGES.businessLocked);
+    await refused(guard(request('dan', 't-dup')));
+    await refused(guard(request('zoe', 't-unknown')));
   });
 });

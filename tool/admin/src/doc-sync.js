@@ -9,6 +9,10 @@
 //                     with force (createdAt and other fields are kept).
 //   kind 'ifAbsent'   created when missing, never compared or overwritten.
 //
+// markDeleted() gives a missing target the status 'deleted' when an earlier
+// run is known to have copied it (tool/migrate_tenant's ledger). The new app
+// deleted it on purpose, so it is skipped and never created again.
+//
 // `stamps.create` / `stamps.update` name fields set to the server time when
 // the document is created / overwritten.
 
@@ -22,7 +26,7 @@ const WRITE_CHUNK = 400;
 /**
  * @typedef {{path: string, data: object, kind: 'copy'|'bootstrap'|'ifAbsent', label?: string,
  *   ignore?: string[], stamps?: {create?: string[], update?: string[]}}} SyncItem
- * @typedef {SyncItem & {status: 'missing'|'identical'|'different'|'present', diff: string[]}} PlannedItem
+ * @typedef {SyncItem & {status: 'missing'|'identical'|'different'|'present'|'deleted', diff: string[]}} PlannedItem
  */
 
 function compare(item, existing) {
@@ -49,6 +53,15 @@ export async function planSync(db, items) {
     });
   }
   return planned;
+}
+
+/**
+ * Planned items whose missing target is in [knownPaths] (copied by an earlier
+ * run, so deleted since then) get the status 'deleted', which is skipped.
+ * @param {Set<string>} knownPaths
+ */
+export function markDeleted(planned, knownPaths) {
+  return planned.map((item) => (item.status === 'missing' && knownPaths.has(item.path) ? { ...item, status: 'deleted' } : item));
 }
 
 function stamped(data, fields) {
@@ -91,18 +104,19 @@ export async function applySync(db, planned, { force = false, beforeWrite } = {}
 }
 
 /**
- * Counts per label: {total, created, identical, different, overwritten, present}.
+ * Counts per label: {total, created, identical, different, overwritten, present, deleted}.
  * Without `applied`, "created" and "overwritten" are what a run would do.
  */
 export function summarize(planned, { force = false } = {}) {
   const byLabel = {};
   for (const item of planned) {
     const label = item.label ?? item.path.split('/').slice(0, -1).join('/');
-    const row = (byLabel[label] ??= { total: 0, created: 0, identical: 0, different: 0, overwritten: 0, present: 0 });
+    const row = (byLabel[label] ??= { total: 0, created: 0, identical: 0, different: 0, overwritten: 0, present: 0, deleted: 0 });
     row.total += 1;
     if (item.status === 'missing') row.created += 1;
     else if (item.status === 'identical') row.identical += 1;
     else if (item.status === 'present') row.present += 1;
+    else if (item.status === 'deleted') row.deleted += 1;
     else {
       row.different += 1;
       if (force) row.overwritten += 1;

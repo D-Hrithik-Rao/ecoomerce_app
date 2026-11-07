@@ -25,13 +25,18 @@ One codebase builds every business's branded store app and the Super Admin app.
 
    ```
    node tool/build_business/build.mjs acme          # prints the commands (PowerShell and bash)
-   node tool/build_business/build.mjs acme --run    # builds build/app/outputs/flutter-apk/app-release.apk
+   node tool/build_business/build.mjs acme --run    # builds it and copies the APK to build/outputs/acme-release.apk
    ```
 
    It runs `flutter build apk --release --dart-define=BUSINESS_ID=acme --dart-define=TENANT_ID=acme-t1`
    with the environment variables `ORG_GRADLE_PROJECT_appId` and `ORG_GRADLE_PROJECT_appName`.
    `android/app/build.gradle.kts` reads them as the Gradle properties `appId` and `appName`.
    Options: `--debug`, `--profile`, `--release` (default).
+
+   Every `flutter build apk` writes the same `build/app/outputs/flutter-apk/app-<mode>.apk`, so the next build (another business or the Super Admin app) overwrites it.
+   With `--run` the script copies it to `build/outputs/<businessId>-<mode>.apk` (`superadmin-<mode>.apk` for the Super Admin app) and prints that path. Hand out only those files.
+
+   `tenantId` is trimmed, and must be letters, digits and `-` (as Identity Platform makes them). The config may be saved with or without a UTF-8 BOM.
 
 A plain `flutter build apk` (no properties) still builds Babli exactly as before: `com.hr.com`, "Babli Fashions", `BUSINESS_ID=babli`, `TENANT_ID=''`.
 

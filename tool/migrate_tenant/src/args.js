@@ -17,11 +17,17 @@ Usage
 Migrate options
   --apply                  Write. Without it the run is a dry run (--dry-run is the default).
   --dry-run                Explicit dry run (cannot be combined with --apply).
-  --force                  Overwrite targets that differ from the source (they are only reported otherwise).
+  --force                  Overwrite copied documents that differ from the source (they are only reported
+                           otherwise). The documents it replaces are backed up first (targets-replaced.json).
+                           It never changes the tenant and never re-imports sign-in accounts.
   --tenant-id <id>         Babli's Identity Platform tenant. Default '' = the project-level pool (Spark legacy mode).
                            With a tenant id, the sign-in accounts are also copied into that tenant (same uids).
-  --admin-email <email>    Make this account an admin of babli (repeatable). Existing admins (Users.role 'admin')
-                           stay admins anyway.
+                           Must match Businesses/babli.tenantId once that exists, unless --switch-tenant.
+  --switch-tenant          Change Businesses/babli.tenantId to the --tenant-id of this run (for a tenant made in
+                           the Cloud console; admin.js tenant create babli --force already does it).
+  --admin-email <email>    Make this account an admin of babli (repeatable). Existing admins (admin claim AND
+                           Users.role 'admin', enabled sign-in) stay admins anyway. On the project pool, a
+                           Super Admin account is refused.
   --hash-key <base64>      Firebase SCRYPT password hash parameters (Firebase console > Authentication > Users >
   --salt-separator <b64>   menu > Password hash parameters). Only with --tenant-id. Without them the accounts are
   --rounds <n>             imported without passwords and the tool lists who must reset their password.
@@ -47,6 +53,7 @@ const OPTIONS = {
   apply: { type: 'boolean' },
   'dry-run': { type: 'boolean' },
   force: { type: 'boolean' },
+  'switch-tenant': { type: 'boolean' },
   'tenant-id': { type: 'string' },
   'admin-email': { type: 'string', multiple: true },
   'hash-key': { type: 'string' },
@@ -62,7 +69,7 @@ const OPTIONS = {
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const BASE64 = /^[A-Za-z0-9+/_-]+={0,2}$/;
 const HASH_FLAGS = ['hash-key', 'salt-separator', 'rounds', 'mem-cost'];
-const MIGRATE_ONLY = ['force', 'tenant-id', 'admin-email', ...HASH_FLAGS];
+const MIGRATE_ONLY = ['force', 'switch-tenant', 'tenant-id', 'admin-email', ...HASH_FLAGS];
 
 function usageError(message) {
   return new CliError(ExitCode.USAGE, message, { hint: 'Run node migrate.js --help for the usage.' });
@@ -77,7 +84,7 @@ function intOption(name, raw, min, max) {
 
 /**
  * @returns {{help: true} | {help: false, command: 'migrate'|'purge-legacy', mode: string, project: string, dryRun: boolean,
- *   force: boolean, tenantId: string, adminEmails: string[], hash: null|{key: string, saltSeparator: string, rounds: number, memoryCost: number},
+ *   force: boolean, switchTenant: boolean, tenantId: string, adminEmails: string[], hash: null|{key: string, saltSeparator: string, rounds: number, memoryCost: number},
  *   backupDir: string|null, minAgeDays: number, debug: boolean, json: false}}
  */
 export function parseMigrateArgs(argv) {
@@ -145,7 +152,7 @@ export function parseMigrateArgs(argv) {
   const backupDir = values['backup-dir']?.trim() || null;
 
   return {
-    help: false, command, mode: command, project, dryRun, force: Boolean(values.force), tenantId, adminEmails, hash,
+    help: false, command, mode: command, project, dryRun, force: Boolean(values.force), switchTenant: Boolean(values['switch-tenant']), tenantId, adminEmails, hash,
     backupDir, minAgeDays, debug: Boolean(values.debug), json: false,
   };
 }

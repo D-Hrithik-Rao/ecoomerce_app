@@ -108,24 +108,26 @@ Key details:
 - Doc id = **lower-case** sha256 hex of the normalised key (upper case, no dashes or spaces).
 - Signed-in tenant users may `get` a key doc by its hash, to explain "used" or "expired". Only the Super Admin may list keys.
 - A Super Admin can't activate a key in the project pool.
+- A project-pool account with any `PlatformAdmins/{uid}` record (active or revoked) is never an admin, even when its `Users` role is `'admin'` (for example a migrated legacy Babli admin who is also the Super Admin). Use a separate account for each role.
 
 **Admin removal (Super Admin): one batch**
 - Update `Users/{uid}` with `{role:''}`.
 - Update `Admins/{uid}` with `{status:'removed', removedAt: serverTimestamp(), removedBy}`.
+- In Babli, `Admins/{uid}.status == 'removed'` also ends that account's read access to the legacy root collections (the old claim + root role check).
 
 **Lock**
 - Any business create, or any change to `status`/`lockMode`, must write `Public/profile` in the same batch with the same `status`/`lockMode`.
 - All admin writes need the business to be active. Audit entries are still allowed while it's locked.
 
-**Tenant id `''`** is allowed only when `Tenants/_default.businessId == bid`.
+**Tenant id `''`** is allowed only when `Tenants/_default.businessId == bid`. A non-empty tenant id is refused when `Tenants/{tenantId}` exists and names another business. (Console-pasted tenants have no mapping; the Super Admin app checks those against its business list.)
 
-**Audit entry:** `{action, actorUid, actorRole ('admin'|'superAdmin'), businessId?, target {type, id}, details (map ≤30 keys), createdAt: serverTimestamp()}`. Append-only.
+**Audit entry:** `{action, actorUid, actorRole ('admin'|'superAdmin'), businessId?, target {type, id}, details (map ≤30 keys), createdAt: serverTimestamp()}`. Append-only. When `actorRole == 'admin'`, `details` may not hold map or list values, its text and number values may have at most 2000 characters together, and its key names at most 1000 characters together.
 
 **Integrations:** `status` must equal `enabled ? 'on' : 'off'`.
 
 **Receipts**
 - `receiptNo` = `AMC/{fy}/NNNN`, written in the same transaction that moves `PlatformCounters/receipt_{fy}.next` from N to N+1.
-- For a new financial year, create the counter with `next: 2` and use receipt `0001`.
+- For a new financial year, create the counter with `next: 2` and use receipt `0001`. The rules refuse any other starting value.
 
 **Access rules**
 - Cart and Favorites are readable by their shopper only. Claims are ignored: being an admin means `role=='admin'` in the business tenant.

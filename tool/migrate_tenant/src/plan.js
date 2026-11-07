@@ -88,10 +88,15 @@ export function assignOrderIds(orders, existingOwners = new Map()) {
   return { targetIds, renamed };
 }
 
-/** The order as stored under Businesses/{bid}/Orders: today's fields plus the v1 keys when missing. */
+/**
+ * The order as stored under Businesses/{bid}/Orders: today's fields plus the
+ * v1 keys when missing. `userId` is always the owner from the legacy path
+ * (Users/{uid}/Orders): shopper read access follows it, and legacy orders
+ * never had one, so a different stored value can only be a hand edit.
+ */
 export function migratedOrder(data, uid, { businessId = BUSINESS_ID, shippingFee = DEFAULT_SHIPPING_FEE } = {}) {
   const out = { ...data };
-  if (typeof out.userId !== 'string' || out.userId === '') out.userId = uid;
+  out.userId = uid;
   out.businessId = businessId;
   if (typeof out.paymentMethod !== 'string' || out.paymentMethod === '') out.paymentMethod = 'cod';
   if (typeof out.shippingFee !== 'number') out.shippingFee = shippingFee;
@@ -116,6 +121,41 @@ export function migratedAudit(data, targetIds, { businessId = BUSINESS_ID } = {}
   return { ...data, orderPath: `Businesses/${businessId}/Orders/${targetId}` };
 }
 
+/**
+ * Who really was a Babli admin under the legacy rules: an account needed BOTH
+ * the custom claim `admin: true` AND `Users/{uid}.role == 'admin'`. The role
+ * alone never made anyone an admin (it may have been written while the
+ * database was open, or left behind by a half-finished revoke).
+ *
+ * @param {{id: string, data: object}[]} users legacy Users profiles
+ * @param {Map<string, object>} accounts uid -> project-pool UserRecord
+ * @returns {{admins: Set<string>, roleOnly: {uid: string, email: string|null, reason: string}[], claimOnly: {uid: string, email: string|null}[]}}
+ *   admins: claim + role + an enabled sign-in account; roleOnly: role 'admin'
+ *   that is not a real admin (with the reason); claimOnly: claim without the role.
+ */
+export function classifyLegacyAdmins(users, accounts) {
+  const admins = new Set();
+  const roleOnly = [];
+  const roleAdmins = new Set();
+  for (const { id: uid, data } of users) {
+    if (data?.role !== ADMIN_ROLE) continue;
+    roleAdmins.add(uid);
+    const account = accounts.get(uid);
+    const email = account?.email ?? (typeof data.email === 'string' ? data.email : null);
+    let reason = null;
+    if (!account) reason = 'no sign-in account';
+    else if (account.customClaims?.admin !== true) reason = 'no admin claim';
+    else if (account.disabled) reason = 'sign-in disabled';
+    if (reason) roleOnly.push({ uid, email, reason });
+    else admins.add(uid);
+  }
+  const claimOnly = [...accounts.values()]
+    .filter((account) => account.customClaims?.admin === true && !roleAdmins.has(account.uid))
+    .map((account) => ({ uid: account.uid, email: account.email ?? null }))
+    .sort((a, b) => a.uid.localeCompare(b.uid));
+  return { admins, roleOnly: roleOnly.sort((a, b) => a.uid.localeCompare(b.uid)), claimOnly };
+}
+
 /** [data] with `role` set to [role], or without `role` when it is undefined. */
 function withRole(data, role) {
   const { role: _ignored, ...rest } = data;
@@ -124,6 +164,12 @@ function withRole(data, role) {
 
 /**
  * Every target document of the data copy, plus the Admins registry.
+ *
+ * Only real legacy admins ([legacyAdmins], see classifyLegacyAdmins) and
+ * each --admin-email become admins. A source profile with role 'admin' that
+ * is not a real legacy admin is copied with role ''. [blockedAdmins] (the
+ * Super Admins, in project-pool mode) never get the admin role on a new
+ * profile: they would then read the business's shoppers.
  *
  * Roles are never taken back from the new app: when the target
  * Businesses/{bid}/Users/{uid} already exists ([existingUsers]), the planned
@@ -136,15 +182,19 @@ function withRole(data, role) {
  * @param {Source} source
  * @param {{businessId?: string, existingOwners?: Map<string, string|null>,
  *   extraAdmins?: Map<string, {email: string|null, displayName?: string|null}>,
- *   existingUsers?: Map<string, {role: unknown}>, removedAdmins?: Set<string>}} options
+ *   existingUsers?: Map<string, {role: unknown}>, removedAdmins?: Set<string>,
+ *   legacyAdmins?: Set<string>, blockedAdmins?: Set<string>}} options
  *   extraAdmins: uid -> account for each --admin-email
  *   existingUsers: uid -> {role} of each existing target Users document (role undefined when absent)
  *   removedAdmins: uids whose target Admins/{uid} has status 'removed'
- * @returns {{items: object[], renamed: object[], admins: object[], rolesKept: object[], expected: Record<string, number>}}
+ *   legacyAdmins: uids that were real legacy admins (claim + role + enabled sign-in)
+ *   blockedAdmins: uids that may not become admins (Super Admins on the project pool)
+ * @returns {{items: object[], renamed: object[], admins: object[], rolesKept: object[], ownerFixed: object[], expected: Record<string, number>}}
+ *   ownerFixed: source orders whose stored userId differed from their path owner
  */
 export function planCopy(source, {
   businessId = BUSINESS_ID, existingOwners = new Map(), extraAdmins = new Map(),
-  existingUsers = new Map(), removedAdmins = new Set(),
+  existingUsers = new Map(), removedAdmins = new Set(), legacyAdmins = new Set(), blockedAdmins = new Set(),
 } = {}) {
   const base = `Businesses/${businessId}`;
   const items = [];
@@ -172,31 +222,36 @@ export function planCopy(source, {
   }
   for (const [uid, profile] of [...profiles].sort(([a], [b]) => a.localeCompare(b))) {
     const makeAdmin = extraAdmins.has(uid);
-    const wanted = makeAdmin ? { ...profile, role: ADMIN_ROLE } : profile;
+    const wasAdmin = sourceProfiles.get(uid)?.role === ADMIN_ROLE && legacyAdmins.has(uid);
+    let wanted = profile;
+    if (makeAdmin || wasAdmin) wanted = { ...profile, role: ADMIN_ROLE };
+    else if (profile.role === ADMIN_ROLE) wanted = { ...profile, role: '' }; // the role alone was never an admin
     let data = wanted;
     const existing = existingUsers.get(uid);
+    let reason = null;
     if (existing) {
       data = withRole(wanted, existing.role);
+      reason = 'existing profile (roles are never changed by a re-run)';
     } else if (removedAdmins.has(uid) && wanted.role === ADMIN_ROLE) {
       data = { ...wanted, role: '' };
+      reason = 'removed admin';
+    } else if (blockedAdmins.has(uid) && wanted.role === ADMIN_ROLE) {
+      data = { ...wanted, role: '' };
+      reason = 'Super Admin account (a Super Admin may not be an admin of the project-pool business)';
     }
     if (wanted.role === ADMIN_ROLE && data.role !== ADMIN_ROLE) {
-      rolesKept.push({
-        uid,
-        role: data.role ?? null,
-        reason: existing ? 'existing profile (roles are never changed by a re-run)' : 'removed admin',
-      });
+      rolesKept.push({ uid, role: data.role ?? null, reason });
     }
     add(`${base}/Users`, `${base}/Users/${uid}`, data);
     // Registry entries only for admins the source or --admin-email names, who are still admins.
+    // Created when absent, never merged: a later key activation's record (keyId, email) is kept.
     if (wanted.role === ADMIN_ROLE && data.role === ADMIN_ROLE && !removedAdmins.has(uid)) {
       const email = typeof data.email === 'string' && data.email ? data.email : (extraAdmins.get(uid)?.email ?? '');
-      const wasAdmin = sourceProfiles.get(uid)?.role === ADMIN_ROLE;
       admins.push({ uid, email, source: wasAdmin ? 'existing admin' : '--admin-email' });
       items.push({
         path: `${base}/Admins/${uid}`,
         data: adminRegistryDoc({ uid, email, name: profileName(data), keyId: MIGRATED_KEY_ID }),
-        kind: 'bootstrap',
+        kind: 'ifAbsent',
         label: `${base}/Admins`,
         stamps: { create: ['activatedAt'] },
       });
@@ -206,25 +261,34 @@ export function planCopy(source, {
   for (const doc of source.carts) add(`${base}/Users/*/Cart`, `${base}/Users/${doc.uid}/Cart/${doc.id}`, doc.data);
   for (const doc of source.favorites) add(`${base}/Users/*/Favorites`, `${base}/Users/${doc.uid}/Favorites/${doc.id}`, doc.data);
 
+  const ownerFixed = [];
   for (const doc of source.orders) {
     const targetId = targetIds.get(`${doc.uid}/${doc.id}`);
+    const stored = doc.data?.userId;
+    if (stored !== undefined && stored !== null && stored !== doc.uid) {
+      ownerFixed.push({ orderId: doc.id, uid: doc.uid, storedUserId: String(stored).slice(0, 128), targetId });
+    }
     add(`${base}/Orders`, `${base}/Orders/${targetId}`, migratedOrder(doc.data, doc.uid, { businessId }));
   }
 
-  return { items, renamed, admins, rolesKept, expected };
+  return { items, renamed, admins, rolesKept, ownerFixed, expected };
 }
 
 /**
- * Verification: every planned copy target exists (and, per label, how many
- * are identical or differ). `ok` is false when any target is missing.
+ * Verification: every planned copy target exists, or was copied by an earlier
+ * run and deleted in the new app since (status 'deleted', see markDeleted),
+ * and, per label, how many are identical or differ. `ok` is false when any
+ * target is missing.
  */
 export function verifyPlanned(planned, sourceCountByLabel) {
   const byLabel = {};
+  const emptyRow = () => ({ source: 0, target: 0, identical: 0, different: 0, missing: 0, deleted: 0 });
   for (const item of planned) {
     if (item.kind !== 'copy') continue;
-    const row = (byLabel[item.label] ??= { source: 0, target: 0, identical: 0, different: 0, missing: 0 });
+    const row = (byLabel[item.label] ??= emptyRow());
     row.source += 1;
     if (item.status === 'missing') row.missing += 1;
+    else if (item.status === 'deleted') row.deleted += 1;
     else {
       row.target += 1;
       if (item.status === 'identical') row.identical += 1;
@@ -232,9 +296,18 @@ export function verifyPlanned(planned, sourceCountByLabel) {
     }
   }
   for (const [label, count] of Object.entries(sourceCountByLabel ?? {})) {
-    byLabel[label] ??= { source: 0, target: 0, identical: 0, different: 0, missing: 0 };
+    byLabel[label] ??= emptyRow();
     if (byLabel[label].source !== count) byLabel[label].countMismatch = true;
   }
-  const ok = Object.values(byLabel).every((row) => row.missing === 0 && row.source === row.target && !row.countMismatch);
+  const ok = Object.values(byLabel).every((row) => row.missing === 0 && row.source === row.target + row.deleted && !row.countMismatch);
   return { ok, byLabel };
+}
+
+/**
+ * Target paths that have their copy now (identical, different, or deleted in
+ * the new app after an earlier copy): the ledger a successful run records, so
+ * later runs never create them again.
+ */
+export function copiedPaths(planned) {
+  return planned.filter((item) => item.kind === 'copy' && item.status !== 'missing').map((item) => item.path).sort();
 }

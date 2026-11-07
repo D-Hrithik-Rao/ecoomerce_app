@@ -192,7 +192,7 @@ The Super Admin is a **project-level** account (not inside any tenant). `Platfor
    node admin.js super-admin grant boss@example.com --project hrecom-cf66a
    ```
 
-   This writes `PlatformAdmins/{uid}` = `{active: true, email, createdAt, createdBy: 'tool'}` and a `PlatformAuditLog` entry. The account must already exist (exit 5 otherwise) and must not be disabled (exit 6).
+   This writes `PlatformAdmins/{uid}` = `{active: true, email, createdAt, createdBy: 'tool'}` and a `PlatformAuditLog` entry. The account must already exist (exit 5 otherwise) and must not be disabled (exit 6). It must not be an admin of the business on the project pool (Babli, `Businesses/babli/Users/{uid}.role == 'admin'`): a Super Admin token would pass that business's admin check and read its shoppers, so this is refused (exit 6). Use a separate account, or remove that admin first.
 
 | What | Command |
 |---|---|
@@ -220,7 +220,7 @@ node admin.js tenant list --project hrecom-cf66a
 `tenant create <businessId>`:
 - creates the tenant with email/password sign-in. Its display name is derived from the business id (4-20 letters, digits and hyphens, starting with a letter; e.g. `acme`, `ab1-shop`);
 - writes `Tenants/{tenantId}` = `{businessId}`;
-- sets `Businesses/{bid}.tenantId` when the business exists. A business that uses the project pool (`tenantId ''`, i.e. Babli) is only moved with `--force`, because its shoppers' logins must move too (see `tool/migrate_tenant --tenant-id`);
+- sets `Businesses/{bid}.tenantId` when the business exists. A business that uses the project pool (`tenantId ''`, i.e. Babli) is only moved with `--force`, because its shoppers' logins must move too (then run `tool/migrate_tenant --tenant-id <new id>`, without `--force`). The move also deletes `Tenants/_default` when it names that business;
 - does nothing when the business already has a tenant;
 - warns when the project already has 2 tenants.
 

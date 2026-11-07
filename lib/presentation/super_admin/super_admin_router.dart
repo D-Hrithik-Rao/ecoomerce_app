@@ -28,26 +28,33 @@ class SuperAdminRoutes {
 }
 
 /// The route guard: while the session is being resolved everything waits on
-/// /loading (remembering where it was going); signed-out or refused
-/// accounts only reach /login; a Super Admin never stays on /login.
+/// /loading; signed-out or refused accounts only reach /login; a Super Admin
+/// never stays on /login. Both carry the page that was asked for as `?from=`
+/// (an in-app path only), so a deep link opens after sign-in.
 String ? superAdminRedirect(SuperAdminStatus status, Uri uri) {
   var path = uri.path;
+  var onGate = path == SuperAdminRoutes.login || path == SuperAdminRoutes.loading;
+  // Where the user was going: the gate page's `from`, or this page.
+  var target = onGate ? (uri.queryParameters['from'] ?? '') : uri.toString();
+  if (!_isSafeTarget(target)) target = '';
+
   if (status == SuperAdminStatus.initializing || status == SuperAdminStatus.checking) {
     if (path == SuperAdminRoutes.loading) return null;
-    var from = path == SuperAdminRoutes.login ? '' : '?from=${Uri.encodeComponent(uri.toString())}';
-    return '${SuperAdminRoutes.loading}$from';
+    return _withFrom(SuperAdminRoutes.loading, target);
   }
   if (status != SuperAdminStatus.superAdmin) {
-    return path == SuperAdminRoutes.login ? null : SuperAdminRoutes.login;
+    if (path == SuperAdminRoutes.login) return null;
+    return _withFrom(SuperAdminRoutes.login, target);
   }
-  if (path == SuperAdminRoutes.login || path == SuperAdminRoutes.loading) {
-    var from = uri.queryParameters['from'] ?? '';
-    var safe = from.startsWith('/') && !from.startsWith('//')
-      && !from.startsWith(SuperAdminRoutes.login) && !from.startsWith(SuperAdminRoutes.loading);
-    return safe ? from : SuperAdminRoutes.dashboard;
-  }
+  if (onGate) return target.isEmpty ? SuperAdminRoutes.dashboard : target;
   return null;
 }
+
+bool _isSafeTarget(String from) => from.startsWith('/') && !from.startsWith('//')
+  && !from.startsWith(SuperAdminRoutes.login) && !from.startsWith(SuperAdminRoutes.loading);
+
+String _withFrom(String gate, String target) =>
+  target.isEmpty || target == SuperAdminRoutes.dashboard ? gate : '$gate?from=${Uri.encodeComponent(target)}';
 
 GoRouter buildSuperAdminRouter(SuperAdminSession session, {String initialLocation = SuperAdminRoutes.dashboard}) {
   return GoRouter(

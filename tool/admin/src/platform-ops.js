@@ -73,13 +73,16 @@ export async function writePlatformAudit(session, { action, businessId, target, 
 
 /** Prints a per-collection summary of a planned or applied sync. */
 export function printSyncSummary(io, planned, { force, dryRun }) {
-  const rows = Object.entries(summarize(planned, { force })).map(([label, row]) => [
-    label, row.total, row.created, row.identical + row.present, row.different, row.overwritten,
+  const summary = Object.entries(summarize(planned, { force }));
+  const anyDeleted = summary.some(([, row]) => row.deleted > 0);
+  const rows = summary.map(([label, row]) => [
+    label, row.total, row.created, row.identical + row.present, row.different, row.overwritten, ...(anyDeleted ? [row.deleted] : []),
   ]);
   if (rows.length === 0) return;
   io.info('');
   io.info(dryRun ? 'Plan (dry run):' : 'Result:');
-  table(io, ['TARGET', 'DOCS', dryRun ? 'TO CREATE' : 'CREATED', 'UNCHANGED', 'DIFFERENT', dryRun ? 'TO OVERWRITE' : 'OVERWRITTEN'], rows);
+  table(io, ['TARGET', 'DOCS', dryRun ? 'TO CREATE' : 'CREATED', 'UNCHANGED', 'DIFFERENT', dryRun ? 'TO OVERWRITE' : 'OVERWRITTEN',
+    ...(anyDeleted ? ['DELETED IN APP (kept deleted)'] : [])], rows);
   const diffs = differenceLines(planned, { force });
   if (diffs.length > 0) {
     io.info('');
@@ -183,11 +186,20 @@ export async function runSuperAdminGrant(session, args) {
     return { changed: false };
   }
 
-  // Babli shoppers share the project pool in legacy mode: say so if this account is one.
+  // The business on the project pool (Babli, tenantId '') shares this account
+  // pool. A Super Admin who is also its admin could read its shoppers' data,
+  // so that is refused; a plain shopper profile only gets a warning.
+  const poolMapping = await db.collection(TENANTS).doc(DEFAULT_TENANT_KEY).get();
+  const poolBusinessId = poolMapping.get('businessId') || 'babli';
   const [legacyProfile, babliProfile] = await Promise.all([
     db.collection('Users').doc(user.uid).get(),
-    db.doc(`${BUSINESSES}/babli/Users/${user.uid}`).get(),
+    db.doc(`${BUSINESSES}/${poolBusinessId}/Users/${user.uid}`).get(),
   ]);
+  if (babliProfile.get('role') === 'admin') {
+    throw new CliError(ExitCode.REFUSED,
+      `${user.email} is an admin of business "${poolBusinessId}", which uses the project-level pool. A Super Admin may not also be its admin (it would then read that business's shoppers). Nothing changed.`,
+      { hint: `Use a separate account for the Super Admin, or remove this admin from "${poolBusinessId}" in the Super Admin app first.` });
+  }
   if (legacyProfile.exists || babliProfile.exists) {
     io.warn('This account also has a Babli shopper profile (Babli uses the project-level pool). It works, but a dedicated email for the Super Admin is safer.');
   }
@@ -392,8 +404,11 @@ export async function runTenantCreate(session, args) {
     `create the Identity Platform tenant "${displayName}" (email/password sign-in enabled)`,
     `create ${TENANTS}/<new tenant id> {businessId: '${businessId}'}`,
   ];
+  // A business leaving the project pool also gives up the pool slot.
+  const poolSlot = business ? mapped.docs.find((doc) => doc.id === DEFAULT_TENANT_KEY) : null;
   if (business) changes.push(`set ${BUSINESSES}/${businessId}.tenantId = <new tenant id> (--force)`);
-  else changes.push(`${BUSINESSES}/${businessId} does not exist yet: the Super Admin app (or migrate_tenant) uses the new tenant id when it creates it`);
+  if (poolSlot) changes.push(`delete ${TENANTS}/${DEFAULT_TENANT_KEY} (the project pool is no longer used by "${businessId}")`);
+  if (!business) changes.push(`${BUSINESSES}/${businessId} does not exist yet: the Super Admin app (or migrate_tenant) uses the new tenant id when it creates it`);
   printPlan(io, changes, args.dryRun);
   if (args.dryRun) return { changed: false, dryRun: true };
 
@@ -411,6 +426,7 @@ export async function runTenantCreate(session, args) {
         tenantId: tenant.tenantId, updatedAt: FieldValue.serverTimestamp(), updatedBy: TOOL_ACTOR,
       });
     }
+    if (poolSlot) batch.delete(db.collection(TENANTS).doc(DEFAULT_TENANT_KEY));
     await batch.commit();
   } catch (error) {
     io.error(`The tenant "${tenant.tenantId}" was created, but the Firestore documents could not be written.`);

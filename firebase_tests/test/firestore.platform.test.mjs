@@ -963,6 +963,8 @@ describe('firestore.rules: multi-business behaviour', function () {
 
     it('PlatformCounters: Super Admin reads and bumps by exactly 1; nobody else', async function () {
       await allowed(getDoc(doc(db.sa, 'PlatformCounters/receipt_26-27')));
+      // Known gap (rules-sec-06, deferred): a bump without a payment is still
+      // accepted; see the knownGap tests below.
       await allowed(updateDoc(doc(db.sa, 'PlatformCounters/receipt_26-27'), { next: 6 }));
       await denied(updateDoc(doc(db.sa, 'PlatformCounters/receipt_26-27'), { next: 8 }));
       await denied(updateDoc(doc(db.sa, 'PlatformCounters/receipt_26-27'), { next: 5 }));
@@ -1053,6 +1055,220 @@ describe('firestore.rules: multi-business behaviour', function () {
       await allowed(getDocs(collection(db.anon, 'Ages')));
       await allowed(getDocs(collection(db.shopperB, 'Ages')));
       await denied(setDoc(doc(db.sa, 'Ages/a9'), { value: '65+' }));
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  //  Review findings (multi-business v1 review). `knownGap` tests describe the
+  //  wanted behaviour of findings whose fix needs app changes (deferred); they
+  //  are pending unless RULES_KNOWN_GAPS=1 is set, and then they fail.
+  // ---------------------------------------------------------------------------
+  const knownGap = process.env.RULES_KNOWN_GAPS ? it : it.skip;
+
+  describe('rules-sec-02: a Super Admin account is never an admin of the project-pool business', function () {
+    beforeEach(async function () {
+      // A legacy Babli admin who was migrated (role 'admin' + Admins record)
+      // and is also a Super Admin; and a revoked Super Admin with role 'admin'.
+      await asRoot(async (root) => {
+        await updateDoc(doc(root, B(`Users/${UID.sa}`)), { role: 'admin' });
+        await setDoc(doc(root, B(`Admins/${UID.sa}`)), {
+          uid: UID.sa, email: `${UID.sa}@example.com`, name: 'Owner', keyId: keyHash('OLD9-OLD9-OLD9-OLD9'),
+          activatedAt: Timestamp.now(), status: 'active',
+        });
+        await setDoc(doc(root, B(`Users/${UID.saInactive}`)), { firstName: 'Old', lastName: 'Sa', email: `${UID.saInactive}@example.com`, gender: 1, age: '', image: null, userId: UID.saInactive, role: 'admin' });
+      });
+    });
+
+    it("denies a Super Admin whose Babli role is 'admin' reading Babli shoppers' profiles and orders", async function () {
+      await denied(getDocs(collection(db.sa, B('Users'))));
+      await denied(getDoc(doc(db.sa, B(`Users/${UID.alice}`))));
+      await denied(getDocs(collection(db.sa, B('Orders'))));
+      await denied(getDoc(doc(db.sa, B(`Orders/${ORDER.placed}`))));
+      await denied(getDocs(collection(db.sa, B('OrderAudits'))));
+    });
+
+    it("denies a Super Admin whose Babli role is 'admin' writing as a Babli admin", async function () {
+      await denied(setDoc(doc(db.sa, B('Products/sa1p')), { ...productMap('sa1p'), ...stamp(UID.sa) }));
+      await denied(updateDoc(doc(db.sa, B(`Orders/${ORDER.placed}`)), stageUpdate('confirmed', { adminUid: UID.sa })));
+      await denied(updateDoc(doc(db.sa, B(`Users/${UID.alice}`)), { accountStatus: 'disabled', ...stamp(UID.sa) }));
+      await denied(addDoc(collection(db.sa, B('AuditLog')), auditEntry(UID.sa, 'admin')));
+    });
+
+    it("also denies a revoked Super Admin (PlatformAdmins active false) with role 'admin'", async function () {
+      await denied(getDocs(collection(db.saInactive, B('Users'))));
+      await denied(getDocs(collection(db.saInactive, B('Orders'))));
+    });
+
+    it('keeps the Super Admin\'s own profile and Super Admin reads; other admins are unaffected', async function () {
+      await allowed(getDoc(doc(db.sa, B(`Users/${UID.sa}`))));
+      await allowed(getDocs(collection(db.sa, B('Admins'))));
+      await allowed(getDoc(doc(db.sa, `Businesses/${BIZ.babli}`)));
+      await allowed(getDocs(collection(db.admin, B('Users'))));
+      await allowed(getDocs(collection(db.adminB, bp(BIZ.acme, 'Users'))));
+    });
+
+    it('lets the Super Admin remove that admin role (role -> \'\', Admins removed)', async function () {
+      const batch = writeBatch(db.sa);
+      batch.update(doc(db.sa, B(`Users/${UID.sa}`)), { role: '' });
+      batch.update(doc(db.sa, B(`Admins/${UID.sa}`)), { status: 'removed', removedAt: serverTimestamp(), removedBy: UID.sa });
+      await allowed(batch.commit());
+    });
+  });
+
+  describe('rules-sec-04: email-bound licence keys need a verified email (deferred: app must verify first)', function () {
+    knownGap('denies a bound key for an unverified token carrying the bound email', async function () {
+      const unverified = testEnv.authenticatedContext(UID.newbie, { email: `${UID.newbie}@example.com`, email_verified: false }).firestore();
+      await denied(activate(unverified, { uid: UID.newbie, key: KEYS.bound }));
+    });
+
+    it('allows a bound key for a verified token carrying the bound email', async function () {
+      const verified = testEnv.authenticatedContext(UID.newbie, { email: `${UID.newbie}@example.com`, email_verified: true }).firestore();
+      await allowed(activate(verified, { uid: UID.newbie, key: KEYS.bound }));
+    });
+  });
+
+  describe('rules-sec-03: two businesses can not share a tool-mapped tenant', function () {
+    function createBusiness(fs, bid, tenantId) {
+      const batch = writeBatch(fs);
+      batch.set(doc(fs, `Businesses/${bid}`), businessDoc(bid, tenantId, { createdAt: serverTimestamp(), createdBy: UID.sa, ...stamp(UID.sa) }));
+      batch.set(doc(fs, bp(bid, 'Public/profile')), publicProfile(bid, stamp(UID.sa)));
+      return batch.commit();
+    }
+
+    it("denies creating a business with acme's tenant (Tenants/acme-t1 names acme)", async function () {
+      await denied(createBusiness(db.sa, 'newco', TENANT.acme));
+    });
+
+    it("denies moving babli, or a new business, onto acme's tenant", async function () {
+      await denied(updateDoc(doc(db.sa, `Businesses/${BIZ.babli}`), { tenantId: TENANT.acme, ...stamp(UID.sa) }));
+      await allowed(createBusiness(db.sa, 'newco', 'newco-t3'));
+      await denied(updateDoc(doc(db.sa, 'Businesses/newco'), { tenantId: TENANT.acme, ...stamp(UID.sa) }));
+    });
+
+    it('denies the tenant id _default (the project-pool mapping) for another business', async function () {
+      await denied(createBusiness(db.sa, 'newco', '_default'));
+    });
+
+    it('allows a tenant mapped to the same business, and an unmapped (console-pasted) tenant', async function () {
+      await asRoot((root) => setDoc(doc(root, 'Tenants/newco-t9'), { businessId: 'newco' }));
+      await allowed(createBusiness(db.sa, 'newco', 'newco-t9'));
+      await allowed(createBusiness(db.sa, 'other', 'console-t5'));
+    });
+
+    it('lets acme keep its own tenant on other updates', async function () {
+      await allowed(updateDoc(doc(db.sa, `Businesses/${BIZ.acme}`), { name: 'Acme Two', ...stamp(UID.sa) }));
+    });
+
+    knownGap('denies a second business on an unmapped tenant another business already uses', async function () {
+      await allowed(createBusiness(db.sa, 'newco', 'console-t5'));
+      await denied(createBusiness(db.sa, 'other', 'console-t5'));
+    });
+  });
+
+  describe('rules-sec-06: receipt numbers have no gaps or duplicates', function () {
+    function paymentBatch(fs, receipts, { counter = { next: 6 }, bid = BIZ.babli } = {}) {
+      const batch = writeBatch(fs);
+      batch.update(doc(fs, 'PlatformCounters/receipt_26-27'), counter);
+      for (const receiptNo of receipts) {
+        batch.set(doc(collection(fs, bp(bid, 'AmcPayments'))), {
+          periodId: 'p2026', amount: 5000, mode: 'upi', reference: 'UPI 42', receivedAt: Timestamp.now(),
+          receiptNo, recordedBy: UID.sa, createdAt: serverTimestamp(),
+        });
+      }
+      return batch.commit();
+    }
+
+    it('denies creating a new year\'s counter at any number but 2 (the 0001 transaction\'s value)', async function () {
+      await denied(setDoc(doc(db.sa, 'PlatformCounters/receipt_28-29'), { next: 500 }));
+      await denied(setDoc(doc(db.sa, 'PlatformCounters/receipt_28-29'), { next: 1 }));
+      await denied(setDoc(doc(db.sa, 'PlatformCounters/receipt_28-29'), { next: 3 }));
+    });
+
+    it('still allows one payment with one bump', async function () {
+      await allowed(paymentBatch(db.sa, ['AMC/26-27/0005']));
+    });
+
+    knownGap('denies two payments sharing one counter bump (duplicate receipt)', async function () {
+      await denied(paymentBatch(db.sa, ['AMC/26-27/0005', 'AMC/26-27/0005']));
+    });
+
+    knownGap('denies bumping the counter without a payment (gap)', async function () {
+      await denied(updateDoc(doc(db.sa, 'PlatformCounters/receipt_26-27'), { next: 6 }));
+      await denied(setDoc(doc(db.sa, 'PlatformCounters/receipt_28-29'), { next: 2 }));
+    });
+  });
+
+  describe('rules-sec-08: removing a migrated Babli admin also ends the legacy reads', function () {
+    const legacyReads = (fs) => [
+      getDocs(collection(fs, 'Users')),
+      getDoc(doc(fs, `Users/${UID.alice}`)),
+      getDocs(collection(fs, `Users/${UID.alice}/Orders`)),
+      getDocs(collection(fs, `Users/${UID.alice}/Cart`)),
+      getDocs(collection(fs, 'OrderAudits')),
+      getDocs(collection(fs, 'AdminAuditLog')),
+    ];
+    const migratedAdmin = (status) => asRoot(async (root) => {
+      await setDoc(doc(root, B(`Users/${UID.oldClaim}`)), { firstName: 'Old', lastName: 'Admin', email: `${UID.oldClaim}@example.com`, gender: 1, age: '', image: null, userId: UID.oldClaim, role: status === 'active' ? 'admin' : '' });
+      await setDoc(doc(root, B(`Admins/${UID.oldClaim}`)), {
+        uid: UID.oldClaim, email: `${UID.oldClaim}@example.com`, name: 'Old Admin', keyId: keyHash('OLD8-OLD8-OLD8-OLD8'),
+        activatedAt: Timestamp.now(), status,
+        ...(status === 'removed' ? { removedAt: Timestamp.now(), removedBy: UID.sa } : {}),
+      });
+    });
+
+    it('keeps the legacy reads for a migrated admin who is still active', async function () {
+      await migratedAdmin('active');
+      for (const read of legacyReads(db.oldClaim)) await allowed(read);
+    });
+
+    it('denies the legacy reads once the Super Admin has removed the admin in Babli', async function () {
+      await migratedAdmin('removed');
+      for (const read of legacyReads(db.oldClaim)) await denied(read);
+    });
+
+    it('the Super Admin removal batch itself works for the migrated admin', async function () {
+      await migratedAdmin('active');
+      const batch = writeBatch(db.sa);
+      batch.update(doc(db.sa, B(`Users/${UID.oldClaim}`)), { role: '' });
+      batch.update(doc(db.sa, B(`Admins/${UID.oldClaim}`)), { status: 'removed', removedAt: serverTimestamp(), removedBy: UID.sa });
+      await allowed(batch.commit());
+      await denied(getDocs(collection(db.oldClaim, 'Users')));
+    });
+  });
+
+  describe('rules-sec-09: admin audit entries stay small', function () {
+    const adminEntry = (details, overrides = {}) => addDoc(collection(db.admin, B('AuditLog')),
+      auditEntry(UID.admin, 'admin', { businessId: BIZ.babli, details, ...overrides }));
+
+    it("allows the activation entry's details {keyLast4, email} and 2000 characters of text in all", async function () {
+      await allowed(adminEntry({ keyLast4: 'TPRA', email: `${UID.admin}@example.com` }, { action: 'admin.activate', target: { type: 'admin', id: UID.admin } }));
+      await allowed(adminEntry({ a: 'x'.repeat(1000), b: 'y'.repeat(1000) }));
+      await allowed(adminEntry({}));
+    });
+
+    it('denies admin details over 2000 characters, or with huge key names', async function () {
+      await denied(adminEntry({ x: 'x'.repeat(2001) }));
+      await denied(adminEntry({ x: 'x'.repeat(900 * 1024) }));
+      await denied(adminEntry({ ['k'.repeat(1001)]: 'v' }));
+    });
+
+    it('denies admin details with a nested map or list value', async function () {
+      await denied(adminEntry({ blob: { inner: 'x'.repeat(5000) } }));
+      await denied(adminEntry({ blob: ['x'.repeat(100)] }));
+    });
+
+    it('allows number values (counted by their printed length)', async function () {
+      await allowed(adminEntry({ count: 3, note: 'x'.repeat(1990) }));
+      await denied(adminEntry({ count: 1234567890, note: 'x'.repeat(1995) }));
+    });
+
+    it('applies the same limit while the business is locked; Super Admin entries are not limited', async function () {
+      await lockBusiness(BIZ.babli, 'admin');
+      await allowed(adminEntry({ note: 'locked' }));
+      await denied(adminEntry({ x: 'x'.repeat(5000) }));
+      await allowed(addDoc(collection(db.sa, B('AuditLog')), auditEntry(UID.sa, 'superAdmin', {
+        businessId: BIZ.babli, details: { amount: 5000, receiptNo: 'AMC/26-27/0005', note: 'n'.repeat(5000) },
+      })));
     });
   });
 

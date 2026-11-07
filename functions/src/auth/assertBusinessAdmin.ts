@@ -1,6 +1,6 @@
 import { db } from '../firebase';
 import { isUserNotFound } from '../lib/errors';
-import { businessPaths, platformPaths } from '../lib/paths';
+import { businessPaths, COLLECTION_IDS, platformPaths } from '../lib/paths';
 import { authFor } from '../lib/tenantAuth';
 import { createBusinessAdminGuard } from './adminGuard';
 
@@ -13,6 +13,10 @@ export const assertBusinessAdmin = createBusinessAdminGuard({
   async getTenantBusiness(tenantKey) {
     const snapshot = await db().doc(platformPaths.tenant(tenantKey)).get();
     return snapshot.exists ? snapshot.get('businessId') : null;
+  },
+  async findBusinessesByTenant(tenantId) {
+    const snapshot = await db().collection(COLLECTION_IDS.businesses).where('tenantId', '==', tenantId).limit(2).get();
+    return snapshot.docs.map((doc) => doc.id);
   },
   async getBusiness(businessId) {
     const snapshot = await db().doc(businessPaths(businessId).businessDoc).get();

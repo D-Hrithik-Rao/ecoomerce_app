@@ -2,11 +2,11 @@
 // Run with: npm run test:emulators (in tool/migrate_tenant).
 
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test';
 
-import { makeTempDir, removeDir, runCli } from '../../../admin/test/helpers.mjs';
+import { adminScript, makeTempDir, removeDir, runCli } from '../../../admin/test/helpers.mjs';
 import { adminSdk, clearEmulators, closeAdminSdk, emulatorContext } from '../../../admin/test/emulator/emulator-helpers.mjs';
 import { Timestamp } from '../../../admin/src/sdk.js';
 
@@ -37,14 +37,20 @@ after(() => closeAdminSdk());
 
 /** node migrate.js <args> --project <emulator project> --backup-dir <temp> */
 const migrate = (...args) => runCli([...args, '--project', project, '--backup-dir', backupRoot], { script: migrateScript, timeoutMs: 180_000 });
+/** node ../admin/admin.js <args> --project <emulator project> */
+const adminCli = (...args) => runCli([...args, '--project', project], { script: adminScript, timeoutMs: 180_000 });
 
 const T0 = Timestamp.fromMillis(Date.parse('2026-10-01T10:00:00Z'));
 
-/** Today's single-store data: 3 customers (u1 admin), a clashing order id o1 (u2 and u3). */
+/**
+ * Today's single-store data: 3 customers (u1 a real legacy admin: claim AND
+ * role, as the old rules required), a clashing order id o1 (u2 and u3).
+ */
 async function seedLegacy() {
   for (const [uid, email] of [['u1', 'owner@example.com'], ['u2', 'ravi@example.com'], ['u3', 'meena@example.com']]) {
     await auth.createUser({ uid, email, password: PASSWORD });
   }
+  await auth.setCustomUserClaims('u1', { admin: true });
   const set = (p, data) => db.doc(p).set(data);
   await set('Users/u1', { firstName: 'Asha', lastName: 'Rao', email: 'owner@example.com', gender: 2, age: '25-34', image: null, userId: 'u1', role: 'admin' });
   await set('Users/u2', { firstName: 'Ravi', lastName: 'K', email: 'ravi@example.com', gender: 1, age: '18-24', image: null, userId: 'u2' });
@@ -274,6 +280,134 @@ describe('migrate', () => {
     const taken = await migrate('--apply');
     assert.equal(taken.code, 6, taken.output);
     assert.equal(await size('Businesses'), 0);
+  });
+});
+
+describe('migrate: review regressions', () => {
+  test("a legacy role 'admin' without the admin claim is not migrated as an admin (tools-1)", async () => {
+    await seedLegacy();
+    await db.doc('Users/u3').update({ role: 'admin' }); // role only, e.g. written while the database was open
+    await auth.setCustomUserClaims('u2', { admin: true }); // claim only
+    const result = await migrate('--apply');
+    assert.equal(result.code, 0, result.output);
+    assert.match(result.output, /Users\/u3 \(meena@example\.com\) has role 'admin' but no admin claim/);
+    assert.match(result.output, /ravi@example\.com \(u2\) has the admin claim but no Users role 'admin'/);
+    assert.equal((await data('Businesses/babli/Users/u3')).role, '', 'copied, but not as an admin');
+    assert.equal(await data('Businesses/babli/Admins/u3'), null);
+    assert.equal((await data('Businesses/babli/Users/u2')).role, undefined);
+    assert.equal((await data('Businesses/babli/Users/u1')).role, 'admin', 'the real legacy admin (claim + role) stays an admin');
+    const [run] = await migrationRuns();
+    assert.deepEqual(run.admins.map((admin) => admin.uid), ['u1']);
+    assert.deepEqual(run.legacyRoleOnly.map((entry) => [entry.uid, entry.reason]), [['u3', 'no admin claim']]);
+  });
+
+  test('documents deleted in the new app after the copy stay deleted on re-runs, and purge-legacy accepts them (tools-2)', async () => {
+    await seedLegacy();
+    assert.equal((await migrate('--apply')).code, 0);
+    // The new app: checkout deletes the bag line, the shopper unfavourites, an admin deletes a product.
+    await db.doc('Businesses/babli/Users/u2/Cart/c1').delete();
+    await db.doc('Businesses/babli/Users/u2/Favorites/p1').delete();
+    await db.doc('Businesses/babli/Products/p2').delete();
+
+    const again = await migrate('--apply');
+    assert.equal(again.code, 0, again.output);
+    assert.match(again.stdout, /deleted in the new app since \(3\)/);
+    assert.equal(await data('Businesses/babli/Users/u2/Cart/c1'), null, 'the bought item does not come back into the bag');
+    assert.equal(await data('Businesses/babli/Users/u2/Favorites/p1'), null);
+    assert.equal(await data('Businesses/babli/Products/p2'), null, 'the deleted product does not come back');
+    assert.equal((await migrate('--apply', '--force')).code, 0);
+    assert.equal(await data('Businesses/babli/Products/p2'), null, 'not with --force either');
+    assert.ok((await migrationRuns()).every((run) => run.status === 'success'));
+
+    const purged = await migrate('purge-legacy', '--apply', '--min-age-days', '0');
+    assert.equal(purged.code, 0, purged.output);
+    assert.equal(await size('Products'), 0);
+    assert.equal(await size('Users'), 0);
+    assert.equal(await data('Businesses/babli/Products/p2'), null);
+    assert.equal((await migrationRuns('purge'))[0].deletedInApp, 3);
+  });
+
+  test("README tenant move: tenant create --force, then --tenant-id keeps the new app's changes; --force backs up what it replaces (tools-3, tools-7)", async () => {
+    await seedLegacy();
+    assert.equal((await migrate('--apply')).code, 0);
+    await db.doc('Businesses/babli/Orders/o1').update({ status: 'delivered' }); // an admin in the new app
+
+    const created = await adminCli('tenant', 'create', 'babli', '--force');
+    assert.equal(created.code, 0, created.output);
+    const tenantId = (await data('Businesses/babli')).tenantId;
+    assert.ok(tenantId, 'tenant create --force sets the tenant id');
+    assert.equal(await data('Tenants/_default'), null, 'and frees the project-pool slot');
+
+    const moved = await migrate('--apply', '--tenant-id', tenantId);
+    assert.equal(moved.code, 0, moved.output);
+    assert.equal((await data('Businesses/babli/Orders/o1')).status, 'delivered', 'post-go-live changes are kept');
+    const tenantAuth = auth.tenantManager().authForTenant(tenantId);
+    await tenantAuth.updateUser('u2', { password: 'Changed-In-Tenant-1' }); // a shopper changes the password in the new app
+    const hashBefore = (await tenantAuth.getUser('u2')).passwordHash;
+
+    const forced = await migrate('--apply', '--tenant-id', tenantId, '--force');
+    assert.equal(forced.code, 0, forced.output);
+    assert.match(forced.stdout, /0 to import, 3 already there \(never imported again\)/);
+    assert.equal((await tenantAuth.getUser('u2')).passwordHash, hashBefore, 'the tenant account is not replaced');
+    assert.equal((await data('Businesses/babli/Orders/o1')).status, 'placed', '--force restores the source');
+    const file = /backed up in (.+targets-replaced\.json)/.exec(forced.stdout)?.[1]?.trim();
+    assert.ok(file && existsSync(file), forced.stdout);
+    const replaced = JSON.parse(readFileSync(file, 'utf8'));
+    assert.equal(replaced.find((entry) => entry.path === 'Businesses/babli/Orders/o1').data.status, 'delivered', 'the replaced version is in the backup');
+    assert.equal((await data('Businesses/babli')).tenantId, tenantId);
+  });
+
+  test('--tenant-id that differs from Businesses/babli.tenantId is refused unless --switch-tenant (tools-6)', async () => {
+    await seedLegacy();
+    assert.equal((await migrate('--apply')).code, 0);
+    const tenant = await auth.tenantManager().createTenant({ displayName: 'babli', emailSignInConfig: { enabled: true, passwordRequired: true } }); // made in the console
+
+    const refused = await migrate('--apply', '--tenant-id', tenant.tenantId);
+    assert.equal(refused.code, 6, refused.output);
+    assert.match(refused.output, /uses tenantId '' \(project pool\), but this run is for tenantId "/);
+    assert.equal(await data(`Tenants/${tenant.tenantId}`), null, 'nothing written');
+    assert.equal((await auth.tenantManager().authForTenant(tenant.tenantId).listUsers()).users.length, 0, 'no accounts imported');
+
+    const switched = await migrate('--apply', '--tenant-id', tenant.tenantId, '--switch-tenant');
+    assert.equal(switched.code, 0, switched.output);
+    assert.equal((await data('Businesses/babli')).tenantId, tenant.tenantId);
+    assert.equal((await data('Businesses/babli')).status, 'active', 'only the tenant id changes');
+    assert.deepEqual(await data(`Tenants/${tenant.tenantId}`), { businessId: 'babli' });
+    assert.equal(await data('Tenants/_default'), null, 'the project-pool slot is freed');
+    const runs = await migrationRuns();
+    const last = runs.find((run) => run.tenantSwitched);
+    assert.deepEqual(last.tenantSwitched, { from: '', to: tenant.tenantId });
+    assert.equal(last.status, 'success');
+  });
+
+  test('--force never merges the migrated registry entry over a key-activated Admins record (tools-9)', async () => {
+    await seedLegacy();
+    assert.equal((await migrate('--apply')).code, 0);
+    const keyId = 'a'.repeat(64);
+    await db.doc('Businesses/babli/Admins/u1').update({ keyId, email: 'owner@new.example.com' }); // re-activated with a key
+    const forced = await migrate('--apply', '--force');
+    assert.equal(forced.code, 0, forced.output);
+    const registry = await data('Businesses/babli/Admins/u1');
+    assert.equal(registry.keyId, keyId);
+    assert.equal(registry.email, 'owner@new.example.com');
+  });
+
+  test('on the project pool a Super Admin is never made an admin of babli (tools-5)', async () => {
+    await seedLegacy();
+    await db.doc('PlatformAdmins/u1').set({ active: true, email: 'owner@example.com' });
+    await auth.createUser({ uid: 'sa2', email: 'boss@example.com', password: PASSWORD });
+    await db.doc('PlatformAdmins/sa2').set({ active: false, email: 'boss@example.com' });
+
+    const refused = await migrate('--apply', '--admin-email', 'boss@example.com');
+    assert.equal(refused.code, 6, refused.output);
+    assert.match(refused.output, /is a Super Admin/);
+    assert.equal(await size('Businesses'), 0);
+
+    const result = await migrate('--apply');
+    assert.equal(result.code, 0, result.output);
+    assert.match(result.output, /Users\/u1 is not made an admin: Super Admin account/);
+    assert.equal((await data('Businesses/babli/Users/u1')).role, '');
+    assert.equal(await data('Businesses/babli/Admins/u1'), null);
   });
 });
 

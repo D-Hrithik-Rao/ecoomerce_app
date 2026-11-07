@@ -349,6 +349,27 @@ describe('admin callables on the emulators (business-scoped)', () => {
       assert.equal((await admin().auth.tenantManager().authForTenant(tenantId).getUser(acmeShopper.uid)).disabled, false);
     });
 
+    it('works without a Tenants mapping (tenant created in the console and pasted into the Super Admin app)', async () => {
+      const { db } = admin();
+      const consoleTenant = await createTenant('console');
+      await createBusiness('console-shop', consoleTenant);
+      await db.doc(`Tenants/${consoleTenant}`).delete(); // the Super Admin app never writes Tenants
+      const kim = await createAdmin('Kim', { businessId: 'console-shop', tenantId: consoleTenant });
+      const kimToken = await signIn(kim);
+      const shopper = await createAccount({ name: 'ConsoleShopper', businessId: 'console-shop', tenantId: consoleTenant });
+      assert.deepEqual(await callOk('setUserAccountStatus', { uid: shopper.uid, status: 'disabled' }, kimToken),
+        { uid: shopper.uid, status: 'disabled', authDisabled: true });
+      assert.equal((await profileOf(shopper.uid, 'console-shop'))?.accountStatus, 'disabled');
+
+      // A second business claiming the same tenant makes the lookup ambiguous: refused.
+      await db.doc('Businesses/console-twin').set({ businessId: 'console-twin', name: 'twin', tenantId: consoleTenant, status: 'active', lockMode: '' });
+      try {
+        await callError('setUserAccountStatus', { uid: shopper.uid, status: 'active' }, kimToken, 'permission-denied', ONLY_ADMINS);
+      } finally {
+        await db.doc('Businesses/console-twin').delete();
+      }
+    });
+
     it('an admin of babli signed in to the tenant is no admin of acme', async () => {
       // Same person, separate account in acme's tenant without an acme admin role.
       const twin = await createAccount({ name: 'AliceTwin', businessId: 'acme', tenantId });

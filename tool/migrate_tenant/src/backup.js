@@ -52,3 +52,17 @@ export function writeBackup({ root, project, runId, source, authUsers = null, pu
   });
   return dir;
 }
+
+/** File (in a run's backup folder) with the target documents --force replaces. */
+export const REPLACED_TARGETS_FILE = 'targets-replaced.json';
+
+/**
+ * Writes the current target documents that a --force run is about to
+ * overwrite or merge ([{path, data}]), so changes made in the new app since
+ * the last run can be restored by hand. Returns the file path.
+ */
+export function writeReplacedTargets(dir, targets) {
+  const file = path.join(dir, REPLACED_TARGETS_FILE);
+  writeFileSync(file, `${JSON.stringify(targets.map((target) => ({ path: target.path, data: toJsonValue(target.data) })), null, 2)}\n`, 'utf8');
+  return file;
+}

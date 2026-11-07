@@ -4,17 +4,27 @@ import 'package:babli_fashion/data/super_admin/super_admin_auth_service.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 
-enum SuperAdminStatus { initializing, signedOut, checking, superAdmin }
+/// [checkFailed]: signed in, but the Super Admin record could not be read
+/// (offline, server error). Nothing is shown; the login page offers Retry
+/// and Sign out.
+enum SuperAdminStatus { initializing, signedOut, checking, checkFailed, superAdmin }
 
 /// Who is signed in to the Super Admin app. The router listens to it and
 /// guards every route except the login page.
 ///
 /// A signed-in account that is not an active Super Admin (no
-/// `PlatformAdmins/{uid}` with `active: true`, or a business-tenant account)
-/// is signed out again and [message] says "Not a Super Admin".
+/// `PlatformAdmins/{uid}` with `active: true`, a business-tenant account, or
+/// a permission-denied read) is signed out again and [message] says "Not a
+/// Super Admin". Any other error while reading the record (e.g. offline)
+/// keeps the account signed in with [SuperAdminStatus.checkFailed].
 class SuperAdminSession extends ChangeNotifier {
   static const notSuperAdminMessage =
     'Not a Super Admin. This account has no active Super Admin access, so it was signed out.';
+  static const checkFailedMessage =
+    'Your Super Admin access could not be checked. Check the connection and retry.';
+
+  /// Error codes that are a definite "no" from the server.
+  static const _refusalCodes = {'permission-denied', 'unauthenticated'};
 
   final SuperAdminAuthService _auth;
   StreamSubscription<User?> ? _subscription;
@@ -56,9 +66,16 @@ class SuperAdminSession extends ChangeNotifier {
     String ? refusal = notSuperAdminMessage;
     try {
       allowed = await _auth.isActiveSuperAdmin(user);
-    } catch (error) {
+    } on FirebaseException catch (error) {
+      if (!_refusalCodes.contains(error.code)) {
+        _checkFailed(generation, user, error);
+        return;
+      }
       allowed = false;
       refusal = '$notSuperAdminMessage ($error)';
+    } catch (error) {
+      _checkFailed(generation, user, error);
+      return;
     }
     if (generation != _generation) return;
     if (allowed) {
@@ -73,6 +90,25 @@ class SuperAdminSession extends ChangeNotifier {
     if (generation == _generation && _status == SuperAdminStatus.checking) {
       _set(SuperAdminStatus.signedOut, message: refusal);
     }
+  }
+
+  /// A transient failure: no access is granted, but the account stays signed
+  /// in (a persisted session must not end because the device is offline).
+  void _checkFailed(int generation, User user, Object error) {
+    if (generation != _generation) return;
+    _uid = '';
+    _email = user.email ?? '';
+    _set(SuperAdminStatus.checkFailed, message: '$checkFailedMessage ($error)');
+  }
+
+  /// Checks the signed-in account again after [SuperAdminStatus.checkFailed].
+  Future<void> retry() async {
+    var user = _auth.currentUser;
+    if (user == null) {
+      _set(SuperAdminStatus.signedOut, message: null);
+      return;
+    }
+    await _onUser(user);
   }
 
   /// Signs in with email and password; the auth listener then checks the

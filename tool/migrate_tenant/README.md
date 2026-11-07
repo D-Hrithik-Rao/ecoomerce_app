@@ -40,16 +40,19 @@ What a run does:
    |---|---|
    | `Categories`, `Products`, `Banners` | `Businesses/babli/…` |
    | `Users/{uid}` + `Cart` + `Favorites` | `Businesses/babli/Users/{uid}/…` |
-   | `Users/{uid}/Orders/{oid}` | `Businesses/babli/Orders/{oid}`, adding `userId` (if missing), `businessId: 'babli'`, `paymentMethod: 'cod'`, `shippingFee: 99` and `codCharge: 0` when missing |
+   | `Users/{uid}/Orders/{oid}` | `Businesses/babli/Orders/{oid}`, with `userId` always set to the path owner `{uid}` (a different stored value is reported), plus `businessId: 'babli'`, and `paymentMethod: 'cod'`, `shippingFee: 99` and `codCharge: 0` when missing |
    | `OrderAudits` | `Businesses/babli/OrderAudits`, with `orderPath` rewritten from `Users/{uid}/Orders/{oid}` to the order's new path `Businesses/babli/Orders/{oid}` (or `{oid}_{uid}` after a clash rename) |
    | `AdminAuditLog` | `Businesses/babli/AuditLog` |
 
    When two users have an order with the same id, the smallest uid keeps the id. The others get `{oid}_{uid}`. Every rename is printed and recorded.
 4. **Admins.**
-   - Current admins (`Users.role == 'admin'`) and every `--admin-email` get `role: 'admin'` in their copied profile, plus `Businesses/babli/Admins/{uid}` (`keyId: 'migrated'`).
+   - Current admins and every `--admin-email` get `role: 'admin'` in their copied profile, plus `Businesses/babli/Admins/{uid}` (`keyId: 'migrated'`). The registry entry is only created when absent, so a record from a later key activation is never replaced.
+   - A current admin is what the old rules accepted: the custom claim `admin: true` **and** `Users.role == 'admin'`, with an enabled sign-in account. A profile with only the role (for example written while the database was open, or left by a half-finished revoke) is copied with `role: ''`. An account with only the claim is not made an admin. Both are printed as warnings and recorded (`legacyRoleOnly`, `legacyClaimOnly`). Use `--admin-email` for anyone who should still be an admin.
+   - On the project pool (no `--tenant-id`), an account with a `PlatformAdmins` record is never made an admin of babli, because a Super Admin would then read Babli's shoppers. A legacy admin who is a Super Admin is copied with `role: ''` and a warning; `--admin-email` for such an account is refused (exit 6). Use a separate account for each role.
    - `--admin-email` may be repeated. An account without a profile gets a complete one.
 5. **Sign-in accounts (only with `--tenant-id`).**
    - Every project-level account except the active Super Admins is imported into the tenant with the same uid.
+   - Accounts already in the tenant are **never imported again**, not even with `--force`: the tenant record (for example a password changed in the new app) is the newer one. To import one again, delete it from the tenant first.
    - With the Firebase **SCRYPT** parameters, passwords keep working. Get them in Firebase console > Authentication > Users > ⋮ > *Password hash parameters*:
 
      ```powershell
@@ -57,16 +60,19 @@ What a run does:
      ```
 
    - Without them, accounts are imported without passwords, and the tool lists who must use "Forgot password".
+   - With them, the run is refused (exit 6) when a password account came without a readable hash (`listUsers` returns the placeholder `UkVEQUNURUQ=` when the credential may not read hashes, for example some gcloud logins). Use a service-account key, or leave the hash parameters out.
    - The hash key is masked in all output, but it stays in your PowerShell history. Run `Clear-History` and delete `(Get-PSReadLineOption).HistorySavePath` afterwards.
 6. **Verify.**
-   - It checks that every source document has its copy, and compares the source count with the target count for each collection.
+   - It checks that every source document has its copy (or had one that the new app deleted since, see below), that `Businesses/babli.tenantId` and `Tenants/{key}` match the run, and compares the source count with the target count for each collection.
    - It writes `MigrationRuns/{runId}`: status `success` or `mismatch`, counts, renames, admins, account import results and the backup path. It also adds a `PlatformAuditLog` entry.
+   - It records the copy ledger `MigrationRuns/{runId}/CopiedPaths/{n}`: every target path that has its copy after the run.
    - A mismatch ends with exit code 1. Run again to fill the gaps.
 
 **Re-running is safe.**
 - Identical targets are skipped. New source documents (late changes) are copied.
-- Targets that differ, for example orders changed in the new app after go-live, are **reported and kept**. `--force` overwrites them with the source. Read the "Targets that differ" list before you use it.
-- Only `businessId` and `tenantId` of `Businesses/babli` are ever compared or changed, so a lock or the Super Admin's edits survive `--force`.
+- **Documents deleted in the new app stay deleted.** A missing target that an earlier run recorded in its ledger (a bag line bought at checkout, a removed favourite, a product, category or banner an admin deleted) is reported under "deleted in the new app since" and never created again, not even with `--force`.
+- Targets that differ, for example orders changed in the new app after go-live, are **reported and kept**. `--force` overwrites them with the source. Read the "Targets that differ" list before you use it. Before it writes, `--force` saves the current versions of the documents it replaces to `targets-replaced.json` in the run's backup folder. `--force` changes only copied data: never the tenant id and never sign-in accounts.
+- Only `businessId` of `Businesses/babli` is ever compared or changed by the copy, so a lock or the Super Admin's edits survive `--force`. Its `tenantId` changes only with `--switch-tenant` (below).
 - **Roles are never changed by a re-run.** When `Businesses/babli/Users/{uid}` already exists, its `role` is kept exactly as it is, even with `--force` or `--admin-email`: an admin removed by the Super Admin (role `''`) does not get admin back, and an admin activated with a key in the new app stays admin. The run prints a warning for each kept role and records them (`rolesKept`) in `MigrationRuns`. To make someone an admin again, use an admin key.
 - `Businesses/babli/Admins/{uid}` entries with `status: 'removed'` are never written again, and such a user gets no admin role.
 - `Public/profile`, `Settings/store` and `Integrations/cod` are never overwritten.
@@ -75,12 +81,16 @@ What a run does:
 **Refusals (exit 6):**
 - `--tenant-id` names a tenant that does not exist. Create it with `node ..\admin\admin.js tenant create babli`.
 - `Tenants/_default` already belongs to another business.
+- `Businesses/babli` exists with another `tenantId` than this run's (`--tenant-id`, or `''` without it), and `--switch-tenant` is not given. Nothing is written and no account is imported.
+- `--admin-email` names a Super Admin account on the project pool.
+- The hash parameters are given, but a password account came without a readable hash.
 
 **Tenant or project pool.**
 - Without `--tenant-id`, Babli stays on the project pool (`tenantId ''`, Spark legacy mode) and keeps its logins.
 - To move Babli into its own tenant later:
-  1. Run `node ..\admin\admin.js tenant create babli --force`.
-  2. Run the migration with `--tenant-id <id> --force`. `--force` changes `Businesses/babli.tenantId`.
+  1. Run `node ..\admin\admin.js tenant create babli --force`. It creates the tenant, sets `Businesses/babli.tenantId` and frees `Tenants/_default`.
+  2. Run the migration with `--tenant-id <id>` (no `--force`). It imports the sign-in accounts and copies late changes; documents changed in the new app are kept.
+- If the tenant was created in the Cloud console instead, run the migration with `--tenant-id <id> --switch-tenant`. That sets `Businesses/babli.tenantId` and frees `Tenants/_default` in the same run.
 
 ## Delete the old data: `purge-legacy`
 
@@ -91,7 +101,7 @@ node migrate.js purge-legacy --project hrecom-cf66a --apply    # deletes
 
 It deletes `Categories`, `Products`, `Banners`, `Users` (with `Cart`, `Favorites` and `Orders`), `OrderAudits` and `AdminAuditLog` at the root. It refuses (exit 6) unless all of these hold:
 - a `MigrationRuns` entry with `status: 'success'` finished at least `--min-age-days` ago (default 30);
-- every legacy document still has its copy under `Businesses/babli`. Otherwise, re-run the migration first.
+- every legacy document still has its copy under `Businesses/babli`, or had one that the new app deleted since (recorded in a run's `CopiedPaths` ledger). Otherwise, re-run the migration first.
 
 It writes a fresh backup before deleting and records `MigrationRuns/{runId}` (`kind: 'purge'`). Project-level sign-in accounts are not deleted.
 
@@ -112,6 +122,10 @@ The emulator tests cover:
 - `--admin-email`;
 - the account import into a tenant, with and without hash parameters;
 - refusals;
+- legacy admins need the claim and the role; a Super Admin on the project pool is never made an admin;
+- documents deleted in the new app stay deleted on re-runs (and purge-legacy accepts them);
+- the tenant move (`tenant create --force`, then `--tenant-id`), `--switch-tenant`, the backup of what `--force` replaces, and no re-import of tenant accounts;
+- the `Admins` registry entry is never merged over a key-activated record;
 - `purge-legacy`: its refusals and the deletion.
 
 They never touch a real project.
