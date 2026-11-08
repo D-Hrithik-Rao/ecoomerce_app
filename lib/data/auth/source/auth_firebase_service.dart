@@ -60,14 +60,15 @@ class AuthFirebaseServiceImpl extends AuthFirebaseService {
 
     var account = created.user!;
     try {
-      // validSignup compares this email with the token's email.
+      // validSignup compares this email with the token's email, and accepts
+      // only an empty image (an email/password account has no photo).
       await _db.doc(_paths.user(account.uid)).set({
         'firstName' : user.firstName,
         'lastName' : user.lastName,
         'email' : account.email ?? email,
         'gender' : user.gender,
         'age' : user.age,
-        'image' : account.photoURL,
+        'image' : null,
         'userId': account.uid
       }).timeout(const Duration(seconds: 20));
     } catch (e) {

@@ -7,9 +7,10 @@ import '../helpers/admin_format.dart';
 import '../settings/bloc/admin_settings_cubits.dart';
 
 /// The reminder the admin shell shows about the store's AMC: information
-/// when it ends within 30 days, a warning once it has ended. Only a
-/// reminder: nothing is locked (MULTI_BUSINESS_SPEC.md §1 R4). Hidden while
-/// loading, on errors, and while the AMC is fine.
+/// when the valid-through date (`amc.endDate`) is within `amc.windowDays`
+/// (default 30) or the current period is not paid, a warning once it has
+/// ended. Only a reminder: nothing is locked (MULTI_BUSINESS_SPEC.md §1
+/// R4). Hidden while loading, on errors, and while the AMC is paid and fine.
 class AmcBanner extends StatelessWidget {
   final DateTime ? today;
   final VoidCallback ? onOpen;
@@ -17,19 +18,32 @@ class AmcBanner extends StatelessWidget {
   const AmcBanner({this.today, this.onOpen, super.key});
 
   /// The banner text for [overview] on [today], or null when none is due.
-  static ({bool expired, String message}) ? reminderFor(AmcOverview overview, DateTime today) {
+  static ({bool expired, bool paymentDue, String message}) ? reminderFor(AmcOverview overview, DateTime today) {
     var state = overview.stateOn(today);
     var end = AmcOverview.parseDate(overview.effectiveEndDate);
     if (end == null) return null;
     var days = overview.daysLeftOn(today) ?? 0;
     var date = AdminFormat.date(end);
+    var due = overview.paymentDue;
     switch (state) {
       case AmcState.expiring:
         var when = days == 0 ? 'today' : 'on $date (in ${AdminFormat.plural(days, 'day')})';
-        return (expired: false, message: 'Your AMC expires $when. Renew it to keep your store supported.');
+        return (
+          expired: false,
+          paymentDue: due,
+          message: 'Your AMC expires $when. '
+            '${due ? 'Payment is due: pay to keep your store supported.' : 'Renew it to keep your store supported.'}',
+        );
       case AmcState.expired:
-        return (expired: true, message: 'Your AMC expired on $date. Contact your platform provider to renew it.');
+        return (
+          expired: true,
+          paymentDue: due,
+          message: 'Your AMC expired on $date. '
+            '${due ? 'Payment is due: pay or contact your platform provider to renew it.' : 'Contact your platform provider to renew it.'}',
+        );
       case AmcState.ok:
+        if (!due) return null;
+        return (expired: false, paymentDue: true, message: 'AMC payment is due. Your AMC is valid through $date.');
       case AmcState.none:
         return null;
     }

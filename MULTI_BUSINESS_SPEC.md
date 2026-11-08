@@ -49,7 +49,7 @@ The exceptions: `PlatformAdmins` is tool-only; `Tenants/{tenantId}` is written b
   4. **Write an `AuditLog` entry** (`admin.activate`, allowed only in this batch).
 - Before the batch the store app checks the key (exists, unused, not expired, bound email), that the store is not locked and that the account is not a Super Admin; only then does it write the account's signup `Users` profile if it is missing, so a refused activation leaves no profile behind.
 - A bound key: the app sends the verification email, and commits the batch only after `user.reload()` and `getIdToken(true)` show `emailVerified == true` (the rules check the token's `email_verified`).
-- The shared fixture `test/fixtures/rules/admin_key_activation_batch.json` pins the exact batch; the Dart test and the rules emulator tests both use it.
+- The shared fixture `test/fixtures/rules/admin_key_activation_batch.json` pins the exact batch; the Dart test and the rules emulator tests both use it. Likewise `test/fixtures/rules/store_writes.json` pins the store app's other client writes (signup, cart, favourites, COD order, products, order stages, account status, settings and integration saves with their audit entries, admin removal): `test/data/store_write_contract_test.dart` checks the Dart code writes exactly those documents and `firebase_tests/test/firestore.store.test.mjs` replays them against the rules.
 - 80-bit keys make guessing infeasible, so no rate limit is needed.
 
 **Removing an admin.** The Super Admin sets the user's `role` to `''` and `Admins/{uid}.status = 'removed'`. The rules allow the Super Admin to change only those fields, and only for a user who has an `Admins` doc. The change takes effect immediately.
@@ -67,7 +67,7 @@ The exceptions: `PlatformAdmins` is tool-only; `Tenants/{tenantId}` is written b
 **AMC**
 - The Super Admin app writes `AmcPeriods`, `AmcPayments`, the receipt counter (a transaction on `PlatformCounters`), and the `amc` summary on the business doc.
 - The `amc` summary: `currentPeriodId`/`paymentStatus` = the period with the latest end date (what the admin pays next, so a renewal's payment link shows at once); `endDate` = the date the AMC is **valid through**: the latest end date among the paid periods and the first period, so an unpaid renewal does not move the reminders a year ahead; `windowDays` = the Super Admin's expiring window (max of `reminderDaysBefore`), mirrored because admins can not read `PlatformSettings/defaults`. Saving the defaults updates `amc.windowDays` on every business (best effort).
-- Reminders are **computed in the apps**: expiring and expired lists on the Super Admin dashboard, and the banner in the admin app. A Super Admin "Send reminder" button opens email or WhatsApp with pre-filled text (`url_launcher`).
+- Reminders are **computed in the apps**: expiring and expired lists on the Super Admin dashboard, and the banner in the admin app. The admin banner reads `amc.endDate` as the valid-through date, shows "expiring" from `amc.windowDays` days before it (30 when absent or outside 0–366) and "expired" after it, and also shows "payment due" whenever `amc.paymentStatus` is not `paid`. A Super Admin "Send reminder" button opens email or WhatsApp with pre-filled text (`url_launcher`).
 - **Payment link:** the Super Admin creates it in the Razorpay dashboard and pastes the URL into the period (`paymentLinkUrl`). The admin sees "Pay now", and the Super Admin marks it paid by hand.
 - No `MailQueue`, `Reminders`, `WebhookEvents`, `PlatformStats` or `Stats` docs in v1. The Super Admin sees no shopper or order totals.
 
@@ -373,7 +373,7 @@ function isSuperAdmin()  { return request.auth != null && request.auth.token.get
 - `lib/presentation/auth/pages/activate_admin_key.dart`.
 
 **Builds**
-- `tool/build_business/`: a script plus a per-business config (`businesses/<bid>.json`: `businessId, tenantId, appName, androidApplicationId`). It passes `--dart-define` values (`BUSINESS_ID`, `TENANT_ID`, `APP_NAME`) and Gradle properties `ORG_GRADLE_PROJECT_appId` and `ORG_GRADLE_PROJECT_appName`, keeps each output as `build/outputs/<bid>-<mode>.apk|aab` (`--aab` for Play app bundles), and lays `businesses/<bid>/res/**` over the shared Android resources for that build only. Release signing with an upload key (`android/key.properties`) still needs the `build.gradle.kts` signing config (see its README).
+- `tool/build_business/`: a script plus a per-business config (`businesses/<bid>.json`: `businessId, tenantId, appName, androidApplicationId`). It passes `--dart-define` values (`BUSINESS_ID`, `TENANT_ID`, `APP_NAME`) and Gradle properties `ORG_GRADLE_PROJECT_appId` and `ORG_GRADLE_PROJECT_appName`, keeps each output as `build/outputs/<bid>-<mode>.apk|aab` (`--aab` for Play app bundles), and lays `businesses/<bid>/res/**` over the shared Android resources for that build only. Release builds are signed with the upload key from `android/key.properties` (`storePassword`, `keyPassword`, `keyAlias`, `storeFile`; see its README) when that file exists, otherwise with the debug key.
 - `android/app/build.gradle.kts` reads `project.findProperty("appId") ?: "com.hr.com"` and the `appName` manifest placeholder (default `Babli Fashions`). **Plain `flutter build apk` must behave exactly as today.**
 
 ## 7. Engineering rules for every implementer

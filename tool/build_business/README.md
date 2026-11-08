@@ -106,9 +106,7 @@ Google Play needs an **app bundle** signed with **your upload key**, one Play li
    storeFile=C:\\Users\\<you>\\.secrets\\upload-keystore.jks
    ```
 
-3. **Release signing in `android/app/build.gradle.kts`.** Today it signs release builds with the debug key, and `build.mjs` warns about that.
-   Replace the `release` block's `signingConfig` with a config read from `key.properties`, as in https://docs.flutter.dev/deployment/android#configure-signing-in-gradle (keep the debug key as the fallback when the file is missing, so test builds still work).
-   This is an app-build change, outside this tool.
+3. **Release signing is already wired.** `android/app/build.gradle.kts` signs release builds with the key in `android/key.properties` when that file exists (it stops with a clear error if one of the four values is missing). Without the file it falls back to the debug key, and `build.mjs` warns about that. Debug-signed builds can't be uploaded to Google Play.
 
 4. **Build the bundle:** `node tool/build_business/build.mjs acme --aab --run` writes `build/outputs/acme-release.aab`.
    Bump `version:` in `pubspec.yaml` (e.g. `1.0.1+2`) before every upload: Play refuses a version code it has seen.

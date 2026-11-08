@@ -26,26 +26,100 @@ void main() {
   final today = DateTime(2026, 11, 6);
 
   group('AmcBanner.reminderFor', () {
-    test('information within 30 days, a warning after the end date, nothing otherwise', () {
-      var expiring = AmcBanner.reminderFor(_amc(endDate: '2026-12-01'), today)!;
+    test('information within the window, a warning after the end date, nothing while paid and fine', () {
+      var expiring = AmcBanner.reminderFor(_amc(endDate: '2026-12-01', status: 'paid'), today)!;
       expect(expiring.expired, isFalse);
+      expect(expiring.paymentDue, isFalse);
       expect(expiring.message, 'Your AMC expires on 1 Dec 2026 (in 25 days). Renew it to keep your store supported.');
 
-      var expired = AmcBanner.reminderFor(_amc(endDate: '2026-11-01'), today)!;
+      var expired = AmcBanner.reminderFor(_amc(endDate: '2026-11-01', status: 'paid'), today)!;
       expect(expired.expired, isTrue);
-      expect(expired.message, startsWith('Your AMC expired on 1 Nov 2026'));
+      expect(expired.message, 'Your AMC expired on 1 Nov 2026. Contact your platform provider to renew it.');
 
-      expect(AmcBanner.reminderFor(_amc(endDate: '2026-11-06'), today)!.message, startsWith('Your AMC expires today'));
-      expect(AmcBanner.reminderFor(_amc(endDate: '2027-06-30'), today), isNull);
+      expect(AmcBanner.reminderFor(_amc(endDate: '2026-11-06', status: 'paid'), today)!.message,
+        startsWith('Your AMC expires today'));
+      expect(AmcBanner.reminderFor(_amc(endDate: '2027-06-30', status: 'paid'), today), isNull);
       expect(AmcBanner.reminderFor(AmcOverview.empty, today), isNull);
+    });
+
+    test('payment due whenever the current period is not paid', () {
+      var expiring = AmcBanner.reminderFor(_amc(endDate: '2026-12-01'), today)!;
+      expect(expiring.paymentDue, isTrue);
+      expect(expiring.expired, isFalse);
+      expect(expiring.message, 'Your AMC expires on 1 Dec 2026 (in 25 days). Payment is due: pay to keep your store supported.');
+
+      var expired = AmcBanner.reminderFor(_amc(endDate: '2026-11-01', status: 'partial'), today)!;
+      expect(expired.paymentDue, isTrue);
+      expect(expired.expired, isTrue);
+      expect(expired.message, 'Your AMC expired on 1 Nov 2026. Payment is due: pay or contact your platform provider to renew it.');
+
+      // Valid for months, but the period is unpaid: still a reminder.
+      var later = AmcBanner.reminderFor(_amc(endDate: '2027-06-30'), today)!;
+      expect(later.paymentDue, isTrue);
+      expect(later.expired, isFalse);
+      expect(later.message, 'AMC payment is due. Your AMC is valid through 30 Jun 2027.');
+    });
+
+    test('uses the summary windowDays (default 30)', () {
+      AmcOverview withWindow(int ? days, String end) => AmcOverview(
+        currentPeriodId: 'p1', endDate: end, paymentStatus: 'paid', windowDays: days ?? AmcOverview.expiringWindowDays,
+        periods: [AmcPeriodEntity(periodId: 'p1', startDate: '2025-12-01', endDate: end, paymentStatus: 'paid')]);
+      // 45 days left.
+      expect(AmcBanner.reminderFor(withWindow(null, '2026-12-21'), today), isNull);
+      expect(AmcBanner.reminderFor(withWindow(60, '2026-12-21'), today)!.message, startsWith('Your AMC expires on 21 Dec 2026'));
+      // 10 days left.
+      expect(AmcBanner.reminderFor(withWindow(7, '2026-11-16'), today), isNull);
+      expect(AmcBanner.reminderFor(withWindow(0, '2026-11-06'), today)!.message, startsWith('Your AMC expires today'));
+      expect(withWindow(60, '2026-12-21').stateOn(today), AmcState.expiring);
+      expect(withWindow(7, '2026-11-16').stateOn(today), AmcState.ok);
+    });
+
+    test('the summary endDate is the valid-through date; an unpaid renewal does not move it', () {
+      // The renewal p2 (latest, unpaid) is what the admin pays next; the
+      // AMC stays valid through the paid p1.
+      var overview = const AmcOverview(
+        currentPeriodId: 'p2', endDate: '2026-11-30', paymentStatus: 'unpaid',
+        periods: [
+          AmcPeriodEntity(periodId: 'p2', startDate: '2026-12-01', endDate: '2027-11-30', paymentStatus: 'unpaid'),
+          AmcPeriodEntity(periodId: 'p1', startDate: '2025-12-01', endDate: '2026-11-30', paymentStatus: 'paid'),
+        ],
+      );
+      expect(overview.currentPeriod!.periodId, 'p2');
+      expect(overview.effectiveEndDate, '2026-11-30');
+      var reminder = AmcBanner.reminderFor(overview, today)!;
+      expect(reminder.paymentDue, isTrue);
+      expect(reminder.message, startsWith('Your AMC expires on 30 Nov 2026 (in 24 days). Payment is due'));
+
+      // Without the summary (not written yet): the latest paid end date, or
+      // the first period's.
+      var noSummary = AmcOverview(periods: overview.periods);
+      expect(noSummary.effectiveEndDate, '2026-11-30');
+      expect(noSummary.effectivePaymentStatus, 'unpaid');
+      var firstUnpaid = const AmcOverview(periods: [
+        AmcPeriodEntity(periodId: 'p1', startDate: '2026-01-01', endDate: '2026-12-31', paymentStatus: 'unpaid'),
+      ]);
+      expect(firstUnpaid.effectiveEndDate, '2026-12-31');
     });
 
     test('AMC states by date', () {
       expect(AmcOverview.stateFor('2026-12-06', today), AmcState.expiring);
       expect(AmcOverview.stateFor('2026-12-07', today), AmcState.ok);
+      expect(AmcOverview.stateFor('2026-12-07', today, windowDays: 31), AmcState.expiring);
       expect(AmcOverview.stateFor('2026-11-05', today), AmcState.expired);
       expect(AmcOverview.stateFor('', today), AmcState.none);
       expect(AmcOverview.stateFor('2026-02-31', today), AmcState.none);
+    });
+
+    test('windowDays from the business doc: 0-366 whole numbers, else 30', () {
+      expect(AmcOverview.windowDaysFrom(15), 15);
+      expect(AmcOverview.windowDaysFrom(0), 0);
+      expect(AmcOverview.windowDaysFrom(366), 366);
+      expect(AmcOverview.windowDaysFrom(45.0), 45);
+      expect(AmcOverview.windowDaysFrom(null), 30);
+      expect(AmcOverview.windowDaysFrom(-1), 30);
+      expect(AmcOverview.windowDaysFrom(367), 30);
+      expect(AmcOverview.windowDaysFrom(2.5), 30);
+      expect(AmcOverview.windowDaysFrom('15'), 30);
     });
   });
 
@@ -143,6 +217,7 @@ void main() {
       );
 
       expect(find.text('Expiring soon'), findsOneWidget);
+      expect(find.text('Valid through'), findsOneWidget);
       expect(find.text('1 Dec 2026 (in 25 days)'), findsOneWidget);
       expect(find.text('Partly paid'), findsOneWidget);
       expect(find.text('Receipt AMC/26-27/0003'), findsOneWidget);

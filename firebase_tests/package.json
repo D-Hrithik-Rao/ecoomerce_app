@@ -11,8 +11,8 @@
     "test": "node scripts/run-emulator-tests.mjs firestore,storage",
     "test:firestore": "node scripts/run-emulator-tests.mjs firestore",
     "test:storage": "node scripts/run-emulator-tests.mjs storage",
-    "test:attached": "mocha test/firestore.rules.test.mjs test/firestore.platform.test.mjs test/firestore.superadmin.test.mjs test/storage.rules.test.mjs",
-    "test:attached:firestore": "mocha test/firestore.rules.test.mjs test/firestore.platform.test.mjs test/firestore.superadmin.test.mjs",
+    "test:attached": "mocha test/firestore.rules.test.mjs test/firestore.platform.test.mjs test/firestore.superadmin.test.mjs test/firestore.store.test.mjs test/storage.rules.test.mjs",
+    "test:attached:firestore": "mocha test/firestore.rules.test.mjs test/firestore.platform.test.mjs test/firestore.superadmin.test.mjs test/firestore.store.test.mjs",
     "test:attached:storage": "mocha test/storage.rules.test.mjs"
   },
   "devDependencies": {

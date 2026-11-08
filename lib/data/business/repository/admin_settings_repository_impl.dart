@@ -217,6 +217,7 @@ class AdminSettingsRepositoryImpl extends AdminSettingsRepository {
         currentPeriodId: text('currentPeriodId'),
         endDate: text('endDate'),
         paymentStatus: text('paymentStatus'),
+        windowDays: AmcOverview.windowDaysFrom(amc is Map ? amc['windowDays'] : null),
         periods: periods,
         payments: payments,
       );

@@ -1,0 +1,259 @@
+{
+  "_comment": "The store app's exact client writes (MULTI_BUSINESS_SPEC.md 0.1), one scenario each. test/data/store_write_contract_test.dart runs the real Dart code against fake_cloud_firestore and checks that it writes exactly these documents; firebase_tests/test/firestore.store.test.mjs replays them against firestore.rules in the emulator, so the app and the rules can not drift apart. Ids and uids match the emulator seed (firebase_tests/test/helpers.mjs). Placeholders: <serverTimestamp> FieldValue.serverTimestamp(); <timestamp> a device Timestamp; <auto> an auto id; <uid> the signed-in uid (signup only); <orderId> the new order's auto id and <code> its first 8 characters upper-cased. Numbers written with a decimal point are Dart doubles, others ints. op 'update' lists exactly the fields the update sends; commit is 'single' (each write on its own), 'batch' or 'transaction'.",
+  "scenarios": {
+    "signup": {
+      "actor": "a new shopper (nora: signed in, no profile yet)",
+      "commit": "single",
+      "writes": [
+        {
+          "op": "set",
+          "path": "Businesses/babli/Users/<uid>",
+          "data": {"firstName": "Nora", "lastName": "Shah", "email": "nora@example.com", "gender": 2, "age": "25-34", "image": null, "userId": "<uid>"}
+        }
+      ]
+    },
+    "cartAdd": {
+      "actor": "shopper alice",
+      "commit": "single",
+      "writes": [
+        {
+          "op": "add",
+          "path": "Businesses/babli/Users/alice/Cart/<auto>",
+          "data": {
+            "productId": "p2", "productTitle": "Denim Jacket", "productQuantity": 2, "productColor": "Blue",
+            "productSize": "M", "productPrice": 999.5, "totalPrice": 1399.0,
+            "productImage": "https://picsum.photos/seed/p2a/600/600", "createdDate": "2026-11-07 10:15:30.123456"
+          }
+        }
+      ]
+    },
+    "favoriteAdd": {
+      "actor": "shopper alice",
+      "commit": "single",
+      "writes": [
+        {
+          "op": "add",
+          "path": "Businesses/babli/Users/alice/Favorites/<auto>",
+          "data": {
+            "categoryId": "men", "colors": [{"title": "Blue", "rgb": [33, 97, 190]}], "createdDate": "<timestamp>",
+            "discountedPrice": 699.5, "gender": 1, "images": ["https://picsum.photos/seed/p2a/600/600"], "price": 999.5,
+            "sizes": ["S", "M", "L"], "productId": "p2", "salesNumber": 45, "title": "Denim Jacket", "stock": 3,
+            "archived": false, "description": "Blue denim", "sku": "SKU-P2"
+          }
+        }
+      ]
+    },
+    "orderCreate": {
+      "actor": "shopper alice (COD on, store open)",
+      "commit": "batch",
+      "writes": [
+        {
+          "op": "set",
+          "path": "Businesses/babli/Orders/<orderId>",
+          "data": {
+            "products": [
+              {
+                "productId": "p1", "productTitle": "Classic T-Shirt", "productQuantity": 2, "productColor": "Black",
+                "productSize": "M", "productPrice": 999.5, "totalPrice": 1399.0,
+                "productImage": "https://picsum.photos/seed/p1a/600/600", "createdDate": "2026-10-20 12:34:56.789012",
+                "id": "cartLine1"
+              },
+              {
+                "productId": "p2", "productTitle": "Denim Jacket", "productQuantity": 1, "productColor": "Black",
+                "productSize": "M", "productPrice": 999.5, "totalPrice": 699.5,
+                "productImage": "https://picsum.photos/seed/p2a/600/600", "createdDate": "2026-10-20 12:34:56.789012",
+                "id": "cartLine2"
+              }
+            ],
+            "createdDate": "2026-11-07 10:20:00.000123",
+            "itemCount": 2,
+            "totalPrice": 2098.5,
+            "shippingAddress": "12 MG Road, Pune 411001",
+            "userId": "alice",
+            "businessId": "babli",
+            "paymentMethod": "cod",
+            "shippingFee": 49.0,
+            "codCharge": 20.0,
+            "code": "<code>",
+            "status": "placed",
+            "orderStatus": [
+              {"title": "Order Placed", "done": true, "createdDate": "<timestamp>"},
+              {"title": "Order Confirmed", "done": false, "createdDate": "<timestamp>"},
+              {"title": "Shipped", "done": false, "createdDate": "<timestamp>"},
+              {"title": "Delivered", "done": false, "createdDate": "<timestamp>"}
+            ],
+            "createdAt": "<serverTimestamp>"
+          }
+        },
+        {"op": "delete", "path": "Businesses/babli/Users/alice/Cart/cartLine1"},
+        {"op": "delete", "path": "Businesses/babli/Users/alice/Cart/cartLine2"}
+      ]
+    },
+    "productCreate": {
+      "actor": "admin admin1",
+      "commit": "single",
+      "writes": [
+        {
+          "op": "set",
+          "path": "Businesses/babli/Products/newProduct01",
+          "data": {
+            "categoryId": "men", "colors": [{"title": "White", "rgb": [255, 255, 255]}], "createdDate": "<timestamp>",
+            "discountedPrice": 1199.0, "gender": 1,
+            "images": ["https://res.cloudinary.com/demo/image/upload/businesses/babli/Products/newProduct01/front.jpg"],
+            "price": 1499.0, "sizes": ["M", "L"], "productId": "newProduct01", "salesNumber": 0, "title": "Linen Shirt",
+            "stock": 10, "archived": false, "description": "Breathable linen", "sku": "BF-LINEN-01",
+            "updatedAt": "<serverTimestamp>", "updatedBy": "admin1"
+          }
+        }
+      ]
+    },
+    "productUpdate": {
+      "actor": "admin admin1",
+      "commit": "single",
+      "writes": [
+        {
+          "op": "update",
+          "path": "Businesses/babli/Products/p2",
+          "data": {
+            "categoryId": "men", "colors": [{"title": "Blue", "rgb": [33, 97, 190]}], "createdDate": "<timestamp>",
+            "discountedPrice": 649.0, "gender": 1, "images": ["https://picsum.photos/seed/p2a/600/600"], "price": 999.5,
+            "sizes": ["S", "M", "L"], "productId": "p2", "salesNumber": 45, "title": "Denim Jacket (washed)", "stock": 5,
+            "archived": false, "description": "Blue denim, stone washed", "sku": "SKU-P2-W",
+            "updatedAt": "<serverTimestamp>", "updatedBy": "admin1"
+          }
+        }
+      ]
+    },
+    "orderConfirm": {
+      "actor": "admin admin1 (migrated order without status or code)",
+      "commit": "transaction",
+      "writes": [
+        {
+          "op": "update",
+          "path": "Businesses/babli/Orders/aB3dE5gH7jK9mN1pQ3sT",
+          "data": {
+            "status": "confirmed",
+            "orderStatus": [
+              {"title": "Order Placed", "done": true, "createdDate": "<timestamp>"},
+              {"title": "Order Confirmed", "done": true, "createdDate": "<timestamp>"},
+              {"title": "Shipped", "done": false, "createdDate": "<timestamp>"},
+              {"title": "Delivered", "done": false, "createdDate": "<timestamp>"}
+            ],
+            "code": "AB3DE5GH",
+            "updatedAt": "<serverTimestamp>",
+            "updatedBy": "admin1"
+          }
+        }
+      ]
+    },
+    "orderCancel": {
+      "actor": "admin admin1 (confirmed order with a code)",
+      "commit": "transaction",
+      "writes": [
+        {
+          "op": "update",
+          "path": "Businesses/babli/Orders/Cf0nF1rMeD2xY3zW4vU5",
+          "data": {
+            "status": "cancelled",
+            "orderStatus": [
+              {"title": "Order Placed", "done": true, "createdDate": "<timestamp>"},
+              {"title": "Order Confirmed", "done": true, "createdDate": "<timestamp>"},
+              {"title": "Shipped", "done": false, "createdDate": "<timestamp>"},
+              {"title": "Delivered", "done": false, "createdDate": "<timestamp>"},
+              {"title": "Cancelled", "done": true, "createdDate": "<timestamp>"}
+            ],
+            "cancelReason": "Customer asked to cancel",
+            "updatedAt": "<serverTimestamp>",
+            "updatedBy": "admin1"
+          }
+        }
+      ]
+    },
+    "userStatus": {
+      "actor": "admin admin1, Spark mode (no Cloud Functions)",
+      "commit": "single",
+      "writes": [
+        {
+          "op": "update",
+          "path": "Businesses/babli/Users/bob",
+          "data": {"accountStatus": "restricted", "updatedAt": "<serverTimestamp>", "updatedBy": "admin1"}
+        }
+      ]
+    },
+    "storeSettings": {
+      "actor": "admin admin1",
+      "commit": "batch",
+      "writes": [
+        {
+          "op": "set",
+          "path": "Businesses/babli/Settings/store",
+          "data": {
+            "shippingFee": 49.0, "freeShippingAbove": 999.0, "contactEmail": "help@babli.example",
+            "contactPhone": "+91 98765 43210", "updatedAt": "<serverTimestamp>", "updatedBy": "admin1"
+          }
+        },
+        {
+          "op": "set",
+          "path": "Businesses/babli/AuditLog/<auto>",
+          "data": {
+            "action": "settings.store.update", "actorUid": "admin1", "actorRole": "admin", "businessId": "babli",
+            "target": {"type": "settings", "id": "store"}, "details": {"shippingFee": "49", "freeShippingAbove": "999"},
+            "createdAt": "<serverTimestamp>"
+          }
+        }
+      ]
+    },
+    "integrationSave": {
+      "actor": "admin admin1",
+      "commit": "batch",
+      "writes": [
+        {
+          "op": "update",
+          "path": "Businesses/babli/Integrations/cod",
+          "data": {
+            "enabled": true, "settings": {"extraCharge": 20.0, "maxOrderValue": 5000.0}, "status": "on",
+            "updatedAt": "<serverTimestamp>", "updatedBy": "admin1"
+          }
+        },
+        {
+          "op": "set",
+          "path": "Businesses/babli/AuditLog/<auto>",
+          "data": {
+            "action": "integration.update", "actorUid": "admin1", "actorRole": "admin", "businessId": "babli",
+            "target": {"type": "integration", "id": "cod"},
+            "details": {"enabled": "true", "extraCharge": "20", "maxOrderValue": "5000"},
+            "createdAt": "<serverTimestamp>"
+          }
+        }
+      ]
+    },
+    "adminRemoval": {
+      "actor": "Super Admin sa1 (project pool) removes admin2",
+      "commit": "batch",
+      "writes": [
+        {"op": "update", "path": "Businesses/babli/Users/admin2", "data": {"role": ""}},
+        {
+          "op": "update",
+          "path": "Businesses/babli/Admins/admin2",
+          "data": {"status": "removed", "removedAt": "<serverTimestamp>", "removedBy": "sa1"}
+        },
+        {
+          "op": "set",
+          "path": "PlatformAuditLog/<auto>",
+          "data": {
+            "action": "admin.remove", "actorUid": "sa1", "actorRole": "superAdmin", "businessId": "babli",
+            "target": {"type": "admin", "id": "admin2"}, "details": {"roleCleared": true}, "createdAt": "<serverTimestamp>"
+          }
+        },
+        {
+          "op": "set",
+          "path": "Businesses/babli/AuditLog/<auto>",
+          "data": {
+            "action": "admin.remove", "actorUid": "sa1", "actorRole": "superAdmin", "businessId": "babli",
+            "target": {"type": "admin", "id": "admin2"}, "details": {"roleCleared": true}, "createdAt": "<serverTimestamp>"
+          }
+        }
+      ]
+    }
+  }
+}

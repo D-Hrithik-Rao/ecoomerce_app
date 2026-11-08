@@ -105,12 +105,26 @@ class AmcPaymentEntity {
 /// The business's AMC as its admins see it: the `amc` summary of
 /// `Businesses/{bid}`, the periods and the payments (newest first).
 class AmcOverview {
-  /// Days before the end date when the banner starts showing.
+  /// Days before the end date when the banner starts showing, when the
+  /// business doc has no `amc.windowDays`.
   static const expiringWindowDays = 30;
 
+  /// Largest `amc.windowDays` firestore.rules accept.
+  static const maxWindowDays = 366;
+
   final String currentPeriodId;
+
+  /// The date the AMC is valid through (`amc.endDate`: the latest end date
+  /// among the paid periods and the first period, written by the Super
+  /// Admin app). An unpaid renewal does not move it.
   final String endDate;
+
+  /// Payment status of the period the admin pays next (`amc.paymentStatus`).
   final String paymentStatus;
+
+  /// Days before [endDate] when the AMC counts as expiring
+  /// (`amc.windowDays`, mirrored from the Super Admin's defaults).
+  final int windowDays;
   final List<AmcPeriodEntity> periods;
   final List<AmcPaymentEntity> payments;
 
@@ -118,11 +132,20 @@ class AmcOverview {
     this.currentPeriodId = '',
     this.endDate = '',
     this.paymentStatus = '',
+    this.windowDays = expiringWindowDays,
     this.periods = const [],
     this.payments = const [],
   });
 
   static const empty = AmcOverview();
+
+  /// `amc.windowDays` as stored: a whole number 0–[maxWindowDays], else the
+  /// default [expiringWindowDays].
+  static int windowDaysFrom(Object ? value) {
+    if (value is! num || !value.isFinite || value != value.roundToDouble()) return expiringWindowDays;
+    var days = value.toInt();
+    return days < 0 || days > maxWindowDays ? expiringWindowDays : days;
+  }
 
   /// The summary's current period, or the period with the latest end date.
   AmcPeriodEntity ? get currentPeriod {
@@ -134,13 +157,30 @@ class AmcOverview {
     return sorted.first;
   }
 
-  /// The end date that drives the reminders: the summary's, else the
-  /// current period's.
-  String get effectiveEndDate => endDate.isNotEmpty ? endDate : (currentPeriod?.endDate ?? '');
+  /// The valid-through date that drives the reminders: the summary's, else
+  /// (summary not written yet) the latest end date among the paid periods
+  /// and the first period, as the Super Admin app computes it.
+  String get effectiveEndDate => endDate.isNotEmpty ? endDate : _coveredUntil();
+
+  String _coveredUntil() {
+    if (periods.isEmpty) return '';
+    var first = periods.reduce((a, b) => b.startDate.compareTo(a.startDate) < 0 ? b : a);
+    var latest = first.endDate;
+    for (var period in periods) {
+      if (period.paymentStatus == 'paid' && period.endDate.compareTo(latest) > 0) latest = period.endDate;
+    }
+    return latest;
+  }
 
   String get effectivePaymentStatus => paymentStatus.isNotEmpty ? paymentStatus : (currentPeriod?.paymentStatus ?? '');
 
-  AmcState stateOn(DateTime today) => stateFor(effectiveEndDate, today);
+  /// True when the period the admin pays next is not fully paid.
+  bool get paymentDue {
+    var status = effectivePaymentStatus;
+    return status.isNotEmpty && status != 'paid';
+  }
+
+  AmcState stateOn(DateTime today) => stateFor(effectiveEndDate, today, windowDays: windowDays);
 
   int ? daysLeftOn(DateTime today) => daysLeft(effectiveEndDate, today);
 
@@ -174,12 +214,12 @@ class AmcOverview {
   }
 
   /// The AMC is valid through its end date; it is "expiring" within
-  /// [expiringWindowDays] of it.
-  static AmcState stateFor(String endDate, DateTime today) {
+  /// [windowDays] of it.
+  static AmcState stateFor(String endDate, DateTime today, {int windowDays = expiringWindowDays}) {
     var left = daysLeft(endDate, today);
     if (left == null) return AmcState.none;
     if (left < 0) return AmcState.expired;
-    if (left <= expiringWindowDays) return AmcState.expiring;
+    if (left <= windowDays) return AmcState.expiring;
     return AmcState.ok;
   }
 }

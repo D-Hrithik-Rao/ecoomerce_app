@@ -48,7 +48,7 @@ if (!projectId.startsWith('demo-')) {
 }
 
 const SPECS = {
-  firestore: ['test/firestore.rules.test.mjs', 'test/firestore.platform.test.mjs', 'test/firestore.superadmin.test.mjs'],
+  firestore: ['test/firestore.rules.test.mjs', 'test/firestore.platform.test.mjs', 'test/firestore.superadmin.test.mjs', 'test/firestore.store.test.mjs'],
   storage: ['test/storage.rules.test.mjs'],
 };
 

@@ -170,6 +170,26 @@ void main() {
       expect(amc.periods.map((p) => p.periodId), ['p2', 'p1']);
       expect(amc.payments.single.receiptNo, 'AMC/26-27/0002');
       expect(amc.payments.single.modeLabel, 'UPI');
+      // No windowDays on the summary: the default window.
+      expect(amc.windowDays, 30);
+    });
+
+    test('reads amc.windowDays (0-366), else the default 30', () async {
+      Future<int> windowOf(Object ? value) async {
+        await db.doc(business).set({
+          'businessId': 'babli', 'name': 'Babli',
+          'amc': {'currentPeriodId': 'p1', 'endDate': '2026-11-30', 'paymentStatus': 'paid', 'state': 'ok',
+            if (value != null) 'windowDays': value},
+        });
+        return (await repository.getAmc()).getOrElse(() => throw StateError('failed')).windowDays;
+      }
+
+      expect(await windowOf(15), 15);
+      expect(await windowOf(0), 0);
+      expect(await windowOf(366), 366);
+      expect(await windowOf(400), 30);
+      expect(await windowOf('15'), 30);
+      expect(await windowOf(null), 30);
     });
   });
 }

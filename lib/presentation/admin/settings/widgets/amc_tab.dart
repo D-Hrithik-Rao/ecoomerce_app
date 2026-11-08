@@ -106,7 +106,7 @@ class _AmcContent extends StatelessWidget {
             children: [
               AdminInfoRow(label: 'Period', value: '${_date(period.startDate)} – ${_date(period.endDate)}'),
               AdminInfoRow(
-                label: 'Ends on',
+                label: 'Valid through',
                 value: '${_date(overview.effectiveEndDate)}${daysLeft == null ? '' : ' (${_daysText(daysLeft)})'}',
                 emphasize: state == AmcState.expiring || state == AmcState.expired,
               ),
