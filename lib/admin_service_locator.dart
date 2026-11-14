@@ -4,6 +4,7 @@ import 'package:babli_fashion/data/admin/repository/admin_dashboard_repository_i
 import 'package:babli_fashion/data/admin/repository/admin_order_repository_impl.dart';
 import 'package:babli_fashion/data/admin/repository/admin_product_repository_impl.dart';
 import 'package:babli_fashion/data/admin/repository/admin_user_repository_impl.dart';
+import 'package:babli_fashion/data/admin/repository/product_import_mapping_repository_impl.dart';
 import 'package:babli_fashion/domain/admin/bulk/product_spreadsheet_codec.dart';
 import 'package:babli_fashion/domain/admin/repository/admin_repositories.dart';
 import 'package:babli_fashion/domain/admin/usecases/admin_usecases.dart';
@@ -25,6 +26,7 @@ void registerAdminDependencies() {
   sl.registerLazySingleton<AdminOrderRepository>(() => AdminOrderRepositoryImpl(paths: registeredPaths()));
   sl.registerLazySingleton<AdminBannerRepository>(() => AdminBannerRepositoryImpl(paths: registeredPaths()));
   sl.registerLazySingleton<ProductSpreadsheetCodec>(() => ExcelProductSpreadsheetCodec());
+  sl.registerLazySingleton<ProductImportMappingRepository>(() => ProductImportMappingRepositoryImpl(paths: registeredPaths()));
 
   // Usecases
 
@@ -54,6 +56,8 @@ void registerAdminDependencies() {
   sl.registerSingleton<PlanProductImportUseCase>(PlanProductImportUseCase());
   sl.registerSingleton<ImportProductsUseCase>(ImportProductsUseCase());
   sl.registerSingleton<BuildProductImportTemplateUseCase>(BuildProductImportTemplateUseCase());
+  sl.registerSingleton<GetProductImportMappingUseCase>(GetProductImportMappingUseCase());
+  sl.registerSingleton<SaveProductImportMappingUseCase>(SaveProductImportMappingUseCase());
 
   sl.registerSingleton<GetAdminBannersUseCase>(GetAdminBannersUseCase());
   sl.registerSingleton<SaveBannerUseCase>(SaveBannerUseCase());

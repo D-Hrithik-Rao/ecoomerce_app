@@ -2,6 +2,7 @@ import 'package:babli_fashion/core/configs/theme/theme_extensions.dart';
 import 'package:babli_fashion/core/constants/admin_config.dart';
 import 'package:babli_fashion/domain/admin/product_draft_validator.dart';
 import 'package:babli_fashion/domain/product/entities/product.dart';
+import 'package:babli_fashion/domain/product/product_gender.dart';
 import 'package:babli_fashion/presentation/admin/bloc/admin_nav_cubit.dart';
 import 'package:babli_fashion/presentation/admin/helpers/admin_format.dart';
 import 'package:babli_fashion/presentation/admin/widgets/admin_app_bar.dart';
@@ -516,17 +517,18 @@ class _ProductFormState extends State<_ProductForm> {
         const SizedBox(height: 16),
         _label('Gender'),
         const SizedBox(height: 8),
-        SegmentedButton<int>(
-          segments: const [
-            ButtonSegment(value: 1, label: Text('Men'), icon: Icon(Icons.man_rounded)),
-            ButtonSegment(value: 2, label: Text('Women'), icon: Icon(Icons.woman_rounded)),
+        // Six options do not fit one segmented row at phone width.
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (var code in ProductGender.values)
+              ChoiceChip(
+                label: Text(ProductGender.label(code)),
+                selected: draft.gender == code,
+                onSelected: (_) => _cubit.setGender(code),
+              ),
           ],
-          selected: {if (draft.gender == 1 || draft.gender == 2) draft.gender},
-          emptySelectionAllowed: true,
-          showSelectedIcon: false,
-          onSelectionChanged: (selection) {
-            if (selection.isNotEmpty) _cubit.setGender(selection.first);
-          },
         ),
         AdminFieldError(state.errorFor(ProductDraftValidator.fieldGender)),
       ],

@@ -6,6 +6,7 @@ import 'package:babli_fashion/data/auth/models/user_signin_req.dart';
 import 'package:babli_fashion/data/order/models/add_to_cart_req.dart';
 import 'package:babli_fashion/data/order/models/order_registration_req.dart';
 import 'package:babli_fashion/domain/admin/bulk/product_import.dart';
+import 'package:babli_fashion/domain/admin/bulk/product_import_mapping.dart';
 import 'package:babli_fashion/domain/admin/bulk/product_spreadsheet_codec.dart';
 import 'package:babli_fashion/domain/admin/entities/admin_order.dart';
 import 'package:babli_fashion/domain/admin/entities/admin_user.dart';
@@ -329,6 +330,31 @@ class FakeAdminSettingsRepository extends AdminSettingsRepository {
   Future<Either<String, AmcOverview>> getAmc() async => Right(amc);
 }
 
+/// The saved column matching of the business, in memory.
+class FakeProductImportMappingRepository extends ProductImportMappingRepository {
+  ProductImportMapping ? saved;
+  final List<ProductImportMapping> saves = [];
+  String ? loadError;
+  String ? saveError;
+  int loads = 0;
+
+  @override
+  Future<Either<String, ProductImportMapping ?>> getMapping() async {
+    loads++;
+    var error = loadError;
+    return error != null ? Left(error) : Right(saved);
+  }
+
+  @override
+  Future<Either<String, ProductImportMapping>> saveMapping(ProductImportMapping mapping) async {
+    var error = saveError;
+    if (error != null) return Left(error);
+    saves.add(mapping);
+    saved = mapping;
+    return Right(mapping);
+  }
+}
+
 /// Registers the app's real use cases and cubit dependencies with fake
 /// repositories underneath, so screens run their normal code paths without
 /// Firebase.
@@ -350,6 +376,7 @@ Future<FakeAuthRepository> setUpFakeDependencies({bool admin = false, bool logge
   sl.registerSingleton<BrandingRepository>(FakeBrandingRepository());
   sl.registerSingleton<CheckoutRepository>(FakeCheckoutRepository());
   sl.registerSingleton<AdminSettingsRepository>(FakeAdminSettingsRepository());
+  sl.registerSingleton<ProductImportMappingRepository>(FakeProductImportMappingRepository());
   // The real codec, reading on the test isolate: a result from a background
   // isolate never arrives inside testWidgets' fake clock.
   sl.registerSingleton<ProductSpreadsheetCodec>(ExcelProductSpreadsheetCodec(runInBackground: false));

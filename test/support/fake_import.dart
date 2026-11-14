@@ -2,8 +2,8 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:babli_fashion/domain/admin/bulk/product_import.dart';
-import 'package:babli_fashion/domain/admin/bulk/product_import_planner.dart';
 import 'package:babli_fashion/domain/admin/bulk/product_spreadsheet_codec.dart';
+import 'package:babli_fashion/domain/admin/entities/product_draft.dart';
 import 'package:babli_fashion/domain/admin/repository/admin_repositories.dart';
 import 'package:babli_fashion/domain/admin/usecases/product_import_usecases.dart';
 import 'package:babli_fashion/domain/category/entity/category.dart';
@@ -72,13 +72,7 @@ class ImportSamples {
   /// import-1, import-2, ... in file order.
   static ProductImportPlan planFor(PlanProductImportParams params) {
     var next = 0;
-    return ProductImportPlanner.plan(
-      table: params.table,
-      fileName: params.fileName,
-      context: params.context,
-      updateExisting: params.updateExisting,
-      newProductId: () => 'import-${++next}',
-    );
+    return params.plan(() => 'import-${++next}');
   }
 
   /// The plan for [table] against [SampleData]; with [updateExisting] off the
@@ -92,14 +86,16 @@ class ImportSamples {
     ));
   }
 
-  /// A file the planner refuses as a whole: the Colors column is missing,
-  /// and Price and MRP name the same column.
+  /// A template file the planner refuses as a whole: Price and MRP name the
+  /// same column. (A file without a required column goes to "Match your
+  /// columns" instead.)
   static const fileErrorTable = SpreadsheetTable(
     sheetName: 'Price list',
     headerRowNumber: 1,
-    headers: ['SKU', 'Title', 'Category', 'Gender', 'Price', 'MRP', 'Sizes', 'Image URLs'],
+    headers: ['SKU', 'Title', 'Category', 'Gender', 'Price', 'MRP', 'Sizes', 'Colors', 'Image URLs'],
     rows: [
-      SpreadsheetRow(rowNumber: 2, cells: ['BF-POLO-010', 'Pique Polo Shirt', 'Men', 'Men', '1299', '1499', 'M', 'https://example.com/polo.jpg']),
+      SpreadsheetRow(rowNumber: 2, cells: ['BF-POLO-010', 'Pique Polo Shirt', 'Men', 'Men', '1299', '1499', 'M',
+        'Navy', 'https://example.com/polo.jpg']),
     ],
   );
 }
@@ -197,6 +193,21 @@ class ScriptedImportRepository extends FakeAdminProductRepository {
   /// When set, loading the products fails with this message.
   String ? productsError;
 
+  /// Categories created through [saveCategory], oldest first.
+  final List<CategoryDraft> createdCategories = [];
+
+  /// When set, creating a category fails with this message.
+  String ? categoryError;
+
+  @override
+  Future<Either<String, CategoryEntity>> saveCategory(CategoryDraft draft) async {
+    var error = categoryError;
+    if (error != null) return Left(error);
+    createdCategories.add(draft);
+    var id = draft.title.toLowerCase().replaceAll(RegExp('[^a-z0-9]+'), '-');
+    return Right(CategoryEntity(categoryId: id, title: draft.title, image: draft.image));
+  }
+
   @override
   Future<Either<String, List<ProductEntity>>> getProducts() async {
     var error = productsError;
@@ -234,8 +245,9 @@ class FakeImport {
   final FakeProductSpreadsheetCodec codec;
   final FakePlanProductImportUseCase planner;
   final ScriptedImportRepository repository;
+  final FakeProductImportMappingRepository mappings;
 
-  const FakeImport(this.files, this.codec, this.planner, this.repository);
+  const FakeImport(this.files, this.codec, this.planner, this.repository, this.mappings);
 }
 
 /// Registers the bulk upload fakes after setUpFakeDependencies: the import
@@ -252,9 +264,11 @@ FakeImport setUpFakeImport({
   var codec = FakeProductSpreadsheetCodec(read ?? Right(ImportSamples.table));
   var plan = FakePlanProductImportUseCase(planner ?? ImportSamples.planFor);
   var repository = ScriptedImportRepository();
+  var mappings = FakeProductImportMappingRepository();
   sl.registerSingleton<AdminSpreadsheetFiles>(files);
   sl.registerSingleton<ProductSpreadsheetCodec>(codec);
   sl.registerSingleton<PlanProductImportUseCase>(plan);
   sl.registerSingleton<AdminProductRepository>(repository);
-  return FakeImport(files, codec, plan, repository);
+  sl.registerSingleton<ProductImportMappingRepository>(mappings);
+  return FakeImport(files, codec, plan, repository, mappings);
 }

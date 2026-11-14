@@ -99,7 +99,7 @@ class ImportRowTile extends StatelessWidget {
                         TextSpan(
                           children: [
                             TextSpan(
-                              text: 'Row ${row.rowNumber} · $sku · ',
+                              text: '${importRowLabel(row)} · $sku · ',
                               style: TextStyle(color: palette.textMuted),
                             ),
                             TextSpan(

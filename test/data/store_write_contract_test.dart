@@ -5,6 +5,7 @@ import 'package:babli_fashion/core/configs/app_flags.dart';
 import 'package:babli_fashion/data/admin/repository/admin_order_repository_impl.dart';
 import 'package:babli_fashion/data/admin/repository/admin_product_repository_impl.dart';
 import 'package:babli_fashion/data/admin/repository/admin_user_repository_impl.dart';
+import 'package:babli_fashion/data/admin/repository/product_import_mapping_repository_impl.dart';
 import 'package:babli_fashion/data/auth/models/user_creation_req.dart';
 import 'package:babli_fashion/data/auth/source/auth_firebase_service.dart';
 import 'package:babli_fashion/data/business/repository/admin_settings_repository_impl.dart';
@@ -13,6 +14,8 @@ import 'package:babli_fashion/data/order/models/order_registration_req.dart';
 import 'package:babli_fashion/data/order/source/order_firebase_service.dart';
 import 'package:babli_fashion/data/product/source/product_firebase_service.dart';
 import 'package:babli_fashion/data/super_admin/firestore_super_admin_repository.dart';
+import 'package:babli_fashion/domain/admin/bulk/product_import.dart';
+import 'package:babli_fashion/domain/admin/bulk/product_import_mapping.dart';
 import 'package:babli_fashion/domain/admin/entities/product_draft.dart';
 import 'package:babli_fashion/domain/auth/entity/account_status.dart';
 import 'package:babli_fashion/domain/business/entities/integration.dart';
@@ -23,6 +26,7 @@ import 'package:babli_fashion/domain/order/order_fees.dart';
 import 'package:babli_fashion/domain/order/order_stage_flow.dart';
 import 'package:babli_fashion/domain/product/entities/color.dart';
 import 'package:babli_fashion/domain/product/entities/product.dart';
+import 'package:babli_fashion/domain/product/product_gender.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dartz/dartz.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
@@ -228,12 +232,13 @@ void main() {
       required int stock,
       required String description,
       required String sku,
+      int gender = ProductGender.men,
     }) => ProductDraft(
       productId: productId,
       isNew: isNew,
       title: title,
       categoryId: 'men',
-      gender: 1,
+      gender: gender,
       price: price,
       discountedPrice: discountedPrice,
       sizes: sizes,
@@ -247,12 +252,13 @@ void main() {
       sku: sku,
     );
 
-    test('creating a product (with its SKU)', () async {
+    test('creating a product (with its SKU, for boys: a gender code beyond Men/Women)', () async {
       var repository = AdminProductRepositoryImpl(firestore: db, auth: signedIn('admin1'));
       await expectScenario('productCreate', () async {
         right(await repository.saveProduct(draft(
           productId: 'newProduct01',
           isNew: true,
+          gender: ProductGender.boys,
           title: 'Linen Shirt',
           colors: [ProductColorEntity(title: 'White', rgb: [255, 255, 255])],
           price: 1499,
@@ -367,6 +373,39 @@ void main() {
       });
     });
 
+    test('saving the bulk upload column matching writes Settings/importMapping only', () async {
+      var repository = ProductImportMappingRepositoryImpl(firestore: db, auth: signedIn('admin1'));
+      var auditBefore = (await db.collection('Businesses/babli/AuditLog').get()).docs.length;
+      await expectScenario('importMapping', () async {
+        right(await repository.saveMapping(const ProductImportMapping(
+          headerRow: 3,
+          headers: ['SNO.', 'ITEM CODE', 'LEVEL1', 'LEVEL2', 'ITEM NAME W/O SHADE', 'SHADE NAME', 'PACK NAME', 'MRP', '', ''],
+          fields: {
+            ProductImportField.sku: ImportFieldSource(column: 'ITEM CODE'),
+            ProductImportField.title: ImportFieldSource(column: 'ITEM NAME W/O SHADE'),
+            ProductImportField.category: ImportFieldSource(column: 'LEVEL2', value: 'men'),
+            ProductImportField.gender: ImportFieldSource(column: 'LEVEL1', value: '3'),
+            ProductImportField.price: ImportFieldSource(column: 'MRP'),
+            ProductImportField.sizes: ImportFieldSource(column: 'PACK NAME'),
+            ProductImportField.colors: ImportFieldSource(column: 'SHADE NAME', value: 'Assorted'),
+            // Not set: not written.
+            ProductImportField.stock: ImportFieldSource.none,
+            // Fixed values only for the fields that take one: not written.
+            ProductImportField.description: ImportFieldSource(value: 'ignored'),
+          },
+          groupBy: 'ITEM NAME W/O SHADE',
+          trimLeadingZeros: true,
+          genderValues: {'boys': ProductGender.boys, 'girls': ProductGender.girls, 'uniform': ProductGender.kids},
+          categoryValues: {'kurta sets': 'men', 'frocks': 'women'},
+        )));
+      });
+      expect((await db.collection('Businesses/babli/AuditLog').get()).docs, hasLength(auditBefore));
+      // And it reads back.
+      var loaded = right(await repository.getMapping())!;
+      expect(loaded.genderValues['uniform'], ProductGender.kids);
+      expect(loaded.source(ProductImportField.category), const ImportFieldSource(column: 'LEVEL2', value: 'men'));
+    });
+
     test('saving COD writes the integration and its audit entry in one batch', () async {
       await db.doc('Businesses/babli/Integrations/cod').set({
         'providerId': 'cod', 'allowed': true, 'keysManagedBy': 'admin', 'enabled': false,
@@ -404,7 +443,7 @@ void main() {
   test('every fixture scenario is checked here', () {
     expect(scenarios.keys.toSet(), {
       'signup', 'cartAdd', 'favoriteAdd', 'orderCreate', 'productCreate', 'productUpdate', 'orderConfirm',
-      'orderCancel', 'userStatus', 'storeSettings', 'integrationSave', 'adminRemoval',
+      'orderCancel', 'userStatus', 'storeSettings', 'integrationSave', 'importMapping', 'adminRemoval',
     });
   });
 }

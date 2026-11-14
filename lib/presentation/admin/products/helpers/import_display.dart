@@ -1,5 +1,6 @@
 import 'package:babli_fashion/core/configs/theme/theme_extensions.dart';
 import 'package:babli_fashion/domain/admin/bulk/product_import.dart';
+import 'package:babli_fashion/domain/admin/bulk/product_import_mapping.dart';
 import 'package:babli_fashion/domain/admin/entities/product_draft.dart';
 import 'package:babli_fashion/domain/category/entity/category.dart';
 import 'package:babli_fashion/presentation/admin/helpers/admin_format.dart';
@@ -13,7 +14,11 @@ enum ImportRowFilter {
   create('New'),
   update('Updates'),
   unchanged('No changes'),
-  invalid('Errors');
+  invalid('Errors'),
+
+  /// Grouped products whose rows had different prices (shown only when
+  /// there are any).
+  priceVaries('Price varies');
 
   final String label;
   const ImportRowFilter(this.label);
@@ -30,6 +35,8 @@ enum ImportRowFilter {
         return row.action == ProductImportAction.unchanged;
       case ImportRowFilter.invalid:
         return row.action == ProductImportAction.invalid;
+      case ImportRowFilter.priceVaries:
+        return row.priceVaries;
     }
   }
 
@@ -45,8 +52,25 @@ enum ImportRowFilter {
         return plan.unchangedCount;
       case ImportRowFilter.invalid:
         return plan.invalidCount;
+      case ImportRowFilter.priceVaries:
+        return plan.priceVariesCount;
     }
   }
+
+  /// The filters offered for [plan]: "Price varies" only when it applies.
+  static List<ImportRowFilter> offeredFor(ProductImportPlan plan) => [
+    for (var filter in values)
+      if (filter != priceVaries || plan.priceVariesCount > 0) filter,
+  ];
+}
+
+/// "Row 12", or "Rows 4, 5, 9" / "Row 4 + 5 more" for a product made from
+/// several file rows.
+String importRowLabel(ProductImportRow row) {
+  var rows = row.sourceRows;
+  if (rows.length < 2) return 'Row ${row.rowNumber}';
+  if (rows.length <= 3) return 'Rows ${rows.join(', ')}';
+  return 'Row ${rows.first} + ${rows.length - 1} more';
 }
 
 /// Badge text for what importing a row does.
@@ -135,6 +159,7 @@ String importFieldValue(ProductImportField field, ProductDraft draft, List<Categ
 /// Category title for [categoryId], or the id when it is not in [categories].
 String importCategoryTitle(String categoryId, List<CategoryEntity> categories) {
   if (categoryId.trim().isEmpty) return 'No category';
+  if (ProductImportCategories.isNew(categoryId)) return '${ProductImportCategories.newTitle(categoryId)} (new)';
   for (var category in categories) {
     if (category.categoryId == categoryId) return category.title;
   }

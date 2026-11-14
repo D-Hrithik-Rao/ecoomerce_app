@@ -12,6 +12,7 @@ import '../bloc/product_import_state.dart';
 import '../helpers/admin_spreadsheet_files.dart';
 import '../helpers/import_display.dart';
 import '../widgets/admin_form_theme.dart';
+import '../widgets/import/import_mapping_view.dart';
 import '../widgets/import/import_preview_view.dart';
 import '../widgets/import/import_progress_view.dart';
 import '../widgets/import/import_result_view.dart';
@@ -75,6 +76,12 @@ class _ProductImportViewState extends State<_ProductImportView> {
     await _chooseFile();
   }
 
+  Future<void> _applyMapping() async {
+    var problem = await _cubit.applyMapping();
+    if (!mounted || problem == null) return;
+    showAdminMessage(context, problem, isError: true);
+  }
+
   Future<void> _setUpdateExisting(bool value) async {
     var error = await _cubit.setUpdateExisting(value);
     if (!mounted || error == null) return;
@@ -105,6 +112,11 @@ class _ProductImportViewState extends State<_ProductImportView> {
         '${AdminFormat.plural(updates, 'existing product')} will be updated',
     ];
     var buffer = StringBuffer('${parts.join(' and ')}.');
+    var newCategories = plan.newCategories.length;
+    if (newCategories > 0) {
+      buffer.write(' ${AdminFormat.plural(newCategories, 'new category', 'new categories')} '
+        '${newCategories == 1 ? 'is' : 'are'} created first.');
+    }
     if (duplicates > 0) {
       buffer.write(duplicates == 1
         ? ' 1 new product may duplicate a product you already have.'
@@ -180,6 +192,15 @@ class _ProductImportViewState extends State<_ProductImportView> {
           : null,
       );
     }
+    if (state is ProductImportMappingStep) {
+      return ImportMappingView(
+        state: state,
+        onMappingChanged: _cubit.updateMapping,
+        onColumnChanged: _cubit.setMappingColumn,
+        onHeaderRowChanged: _cubit.setHeaderRow,
+        onChooseAnotherFile: _chooseFile,
+      );
+    }
     if (state is ProductImportPreview) {
       return ImportPreviewView(
         state: state,
@@ -188,6 +209,7 @@ class _ProductImportViewState extends State<_ProductImportView> {
         onUpdateExistingChanged: _setUpdateExisting,
         onChooseAnotherFile: _chooseFile,
         onOpenRow: _openRow,
+        onEditMapping: state.mapping == null ? null : _cubit.editMapping,
       );
     }
     if (state is ProductImportImporting) {
@@ -238,9 +260,40 @@ class _ProductImportViewState extends State<_ProductImportView> {
   }
 
   Widget ? _bottomBar(ProductImportState state) {
+    if (state is ProductImportMappingStep) return _mappingBar(state);
     if (state is ProductImportPreview) return _previewBar(state.plan);
     if (state is ProductImportFinished) return _resultBar();
     return null;
+  }
+
+  Widget _mappingBar(ProductImportMappingStep state) {
+    var palette = context.palette;
+    var count = state.productCount;
+    return _BottomBar(
+      maxWidth: importMappingMaxWidth,
+      children: [
+        if (state.problems.isNotEmpty) ...[
+          Text(
+            state.problems.length == 1
+              ? 'One choice is still missing (see above).'
+              : '${state.problems.length} choices are still missing (see above).',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: palette.textMuted, fontSize: 13),
+          ),
+          const SizedBox(height: 8),
+        ],
+        SizedBox(
+          height: 50,
+          child: FilledButton.icon(
+            onPressed: state.canContinue ? _applyMapping : null,
+            icon: state.planning ? const AdminSpinner(color: Colors.white) : const Icon(Icons.preview_outlined),
+            label: Text(state.planning
+              ? 'Checking ${AdminFormat.plural(count, 'product')}…'
+              : 'Preview ${AdminFormat.plural(count, 'product')}'),
+          ),
+        ),
+      ],
+    );
   }
 
   Widget _previewBar(ProductImportPlan plan) {

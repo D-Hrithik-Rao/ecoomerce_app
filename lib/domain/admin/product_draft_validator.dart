@@ -1,3 +1,5 @@
+import 'package:babli_fashion/domain/product/product_gender.dart';
+
 import 'entities/product_draft.dart';
 
 /// Validation shared by the product form and the save use case. The customer
@@ -61,8 +63,8 @@ class ProductDraftValidator {
       errors[fieldCategory] = 'Choose a category.';
     }
 
-    if (draft.gender != 1 && draft.gender != 2) {
-      errors[fieldGender] = 'Choose Men or Women.';
+    if (!ProductGender.isValid(draft.gender)) {
+      errors[fieldGender] = 'Choose who the product is for: ${ProductGender.choices}.';
     }
 
     if (!draft.price.isFinite || draft.price <= 0) {

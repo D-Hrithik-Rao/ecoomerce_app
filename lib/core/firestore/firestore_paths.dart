@@ -53,6 +53,9 @@ class FirestorePaths {
   /// Store settings: `shippingFee`, `freeShippingAbove`, contact details.
   String get storeSettings => '$businessDoc/Settings/store';
 
+  /// The bulk upload's saved column matching (admins only).
+  String get importMapping => '$businessDoc/Settings/importMapping';
+
   // ----------------------------------------------- Store data (per business)
 
   String get products => '$businessDoc/$productsId';

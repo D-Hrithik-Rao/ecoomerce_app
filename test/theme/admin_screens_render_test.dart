@@ -18,6 +18,7 @@ import 'package:dartz/dartz.dart' show Right;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../support/erp_samples.dart';
 import '../support/fake_import.dart';
 import '../support/fake_repositories.dart';
 import '../support/sample_data.dart';
@@ -86,6 +87,18 @@ final _screens = [
     interact: (tester) => _tapAll(tester, ['Choose file', 'Errors (2)', 'Row 5 · BF-SCARF-011 · Silk Scarf'])),
   _Screen('product_import_file_errors', _importPage,
     prepare: () => setUpFakeImport(read: const Right(ImportSamples.fileErrorTable)),
+    interact: (tester) => _tapText(tester, 'Choose file')),
+  _Screen('product_import_mapping', _importPage,
+    prepare: () => setUpFakeImport(read: Right(ErpSamples.table)),
+    interact: (tester) => _tapText(tester, 'Choose file')),
+  _Screen('product_import_mapping_360', _importPage, size: _phone360,
+    prepare: () => setUpFakeImport(read: Right(ErpSamples.table)),
+    interact: (tester) => _tapText(tester, 'Choose file')),
+  _Screen('product_import_mapping_tablet', _importPage, size: _tablet,
+    prepare: () => setUpFakeImport(read: Right(ErpSamples.table)),
+    interact: (tester) => _tapText(tester, 'Choose file')),
+  _Screen('product_import_mapped_preview', _importPage, size: _phone360,
+    prepare: () => setUpFakeImport(read: Right(ErpSamples.table)).mappings.saved = ErpSamples.mapping,
     interact: (tester) => _tapText(tester, 'Choose file')),
   _Screen('product_import_opening', _importPage, size: _phone360,
     prepare: () => setUpFakeImport().files.opening = Completer<void>(),

@@ -388,13 +388,20 @@ void main() {
       expect(await readError('b.xlsx', empty), ExcelProductSpreadsheetCodec.emptyFile);
     });
 
-    test('more than 10,000 rows are refused before planning', () async {
+    test('10,000 rows are read; more than 20,000 are refused before planning', () async {
       var csv = StringBuffer('SKU,Title\n');
-      for (var i = 0; i < 10001; i++) {
+      for (var i = 0; i < 10000; i++) {
+        csv.write('BF-$i,Tee\n');
+      }
+      var table = await readTable('large.csv', Uint8List.fromList(utf8.encode(csv.toString())));
+      expect(table.rows, hasLength(10000));
+      expect(table.rows.last.rowNumber, 10001);
+
+      for (var i = 10000; i <= ProductImportColumns.maxRows; i++) {
         csv.write('BF-$i,Tee\n');
       }
       expect(await readError('huge.csv', Uint8List.fromList(utf8.encode(csv.toString()))),
-        'The file has more than 10,000 rows. Upload at most 500 products per file.');
+        'The file has more than 20,000 rows. Split it into files of at most 20,000 rows and upload them one by one.');
     });
   });
 
@@ -427,8 +434,8 @@ void main() {
       expect(products, contains('state="frozen"'));
       expect(products, contains('<col min="1" max="1" width="18.0" customWidth="1" style="${XlsxStyle.text.index}"/>'));
       expect(products, contains('<col min="5" max="5" width="12.0" customWidth="1"/>'));
-      expect(products, contains('sqref="D2:D501"><formula1>&quot;Men,Women&quot;</formula1>'));
-      expect(products, contains('sqref="C2:C501"><formula1>Instructions!\$A\$'));
+      expect(products, contains('sqref="D2:D20001"><formula1>&quot;Men,Women,Unisex,Boys,Girls,Kids&quot;</formula1>'));
+      expect(products, contains('sqref="C2:C20001"><formula1>Instructions!\$A\$'));
       expect(products, isNot(contains('<row r="2"')));
       for (var xml in parts.entries.where((entry) => entry.key.endsWith('.xml') || entry.key.endsWith('.rels'))) {
         expect(() => XmlDocument.parse(xml.value), returnsNormally, reason: xml.key);
@@ -444,7 +451,7 @@ void main() {
       expect(texts, contains('How to upload products'));
       expect(texts, contains('SKU is required in every row'));
       expect(texts, contains('its empty cells keep the current values'));
-      expect(texts, contains('Up to 500 products per file'));
+      expect(texts, contains('Up to 20,000 products per file'));
       expect(texts, contains('.xlsx'));
       expect(texts, contains('.csv'));
       expect(texts, contains('https://'));
@@ -516,7 +523,7 @@ void main() {
       var bytes = valueOf(await codec.buildTemplate(const []));
       var parts = unzip(bytes);
       expect(parts['xl/sharedStrings.xml'], contains('No categories yet.'));
-      expect(parts['xl/worksheets/sheet1.xml'], isNot(contains('C2:C501')));
+      expect(parts['xl/worksheets/sheet1.xml'], isNot(contains('C2:C20001')));
     });
   });
 

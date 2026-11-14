@@ -3,6 +3,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:babli_fashion/domain/admin/bulk/product_import.dart';
 import 'package:xml/xml_events.dart';
 
 import 'spreadsheet_table_builder.dart';
@@ -32,14 +33,15 @@ class XlsxSheetInfo {
 /// Excel shows them (0.5 -> "50%"), formulas as "=" + formula.
 class XlsxReader {
 
-  /// Parts larger than this (uncompressed) are refused: 500 products take
-  /// about 1 MB.
+  /// Parts larger than this (uncompressed) are refused: an ERP export of
+  /// 5,600 rows and 16 columns is about 3.5 MB, so 20,000 rows fit easily.
   static const maxPartBytes = 40 * 1024 * 1024;
 
   /// All parts read from one file inflate to at most this together.
   static const maxTotalBytes = 2 * maxPartBytes;
 
-  static const tooLarge = 'This file is too large to read. Upload at most 500 products per file.';
+  static const tooLarge = 'This file is too large to read. Split it into smaller files (at most '
+    '${ProductImportColumns.maxRowsLabel} rows each) and upload them one by one.';
 
   final _Parts _parts;
   final List<XlsxSheetInfo> sheets;

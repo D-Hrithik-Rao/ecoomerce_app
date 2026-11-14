@@ -8,6 +8,7 @@ import 'package:babli_fashion/domain/order/entities/order_stage.dart';
 import 'package:babli_fashion/domain/product/entities/product.dart';
 
 import '../bulk/product_import.dart';
+import '../bulk/product_import_mapping.dart';
 import '../entities/admin_order.dart';
 import '../entities/admin_user.dart';
 import '../entities/banner_draft.dart';
@@ -103,6 +104,17 @@ abstract class AdminProductRepository {
     List<ProductImportRow> rows, {
     ProductImportProgress ? onProgress,
   });
+}
+
+/// The bulk upload's saved column matching of this business
+/// (`Businesses/{bid}/Settings/importMapping`, admins only).
+abstract class ProductImportMappingRepository {
+  /// The saved mapping; Right(null) when there is none (or it can not be
+  /// read by this app version).
+  Future<Either<String, ProductImportMapping ?>> getMapping();
+
+  /// Replaces the saved mapping (stamped with `updatedAt` / `updatedBy`).
+  Future<Either<String, ProductImportMapping>> saveMapping(ProductImportMapping mapping);
 }
 
 /// Home screen banners in the `Banners` collection.

@@ -128,6 +128,26 @@ class ImportResultView extends StatelessWidget {
           style: TextStyle(color: palette.textMuted, fontSize: 13),
         ),
       ],
+      if (result.createdCategories.isNotEmpty) ...[
+        const SizedBox(height: 8),
+        Text(
+          'New categories: ${result.createdCategories.values.map((c) => c.title).join(', ')}. '
+            'Add their photos in Categories.',
+          textAlign: TextAlign.center,
+          style: TextStyle(color: palette.textMuted, fontSize: 13),
+        ),
+      ],
+      if (plan.isMapped) ...[
+        const SizedBox(height: 8),
+        Text(
+          state.mappingSaveError == null
+            ? 'The column matching is saved: your next file with the same columns is matched the same way.'
+            : 'The column matching could not be saved, so you will be asked again next time. '
+              '(${state.mappingSaveError})',
+          textAlign: TextAlign.center,
+          style: TextStyle(color: state.mappingSaveError == null ? palette.textMuted : palette.warning, fontSize: 13),
+        ),
+      ],
     ];
 
     // Built as they scroll into view: a file can have hundreds of rows here.

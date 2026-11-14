@@ -88,7 +88,15 @@ class ImportRowDetails extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 4),
-        Text('Row ${row.rowNumber} · $sku', style: TextStyle(color: palette.textMuted, fontSize: 13)),
+        Text('${importRowLabel(row)} · $sku', style: TextStyle(color: palette.textMuted, fontSize: 13)),
+        if (row.sourceRows.length > 1)
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Text(
+              'Made from ${row.sourceRows.length} rows of the file: ${_rowList(row.sourceRows)}.',
+              style: TextStyle(color: palette.textMuted, fontSize: 13),
+            ),
+          ),
         for (var error in row.errors) ImportIssueLine(issue: error, isError: true),
         for (var warning in row.warnings) ImportIssueLine(issue: warning, isError: false),
         // What an update changes comes first, then the product as it will be saved.
@@ -106,6 +114,12 @@ class ImportRowDetails extends StatelessWidget {
         if (draft == null) _Block(title: 'In the file', child: _FileCells(row: row, table: table)),
       ],
     );
+  }
+
+  /// "4, 5, 6", at most 12 numbers.
+  static String _rowList(List<int> rows) {
+    if (rows.length <= 12) return rows.join(', ');
+    return '${rows.take(12).join(', ')}, …';
   }
 
   List<Widget> _product(BuildContext context, ProductDraft draft) {

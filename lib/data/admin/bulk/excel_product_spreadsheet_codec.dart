@@ -5,6 +5,7 @@ import 'package:babli_fashion/domain/admin/bulk/product_import.dart';
 import 'package:babli_fashion/domain/admin/bulk/product_import_values.dart';
 import 'package:babli_fashion/domain/admin/bulk/product_spreadsheet_codec.dart';
 import 'package:babli_fashion/domain/category/entity/category.dart';
+import 'package:babli_fashion/domain/product/product_gender.dart';
 
 import 'csv_reader.dart';
 import 'spreadsheet_table_builder.dart';
@@ -223,8 +224,8 @@ class ProductTemplate {
     line('3. A row whose SKU is already in your catalog updates that product: its empty cells keep the '
       'current values.');
     line('4. A row with a new SKU adds a new product. Columns marked * must be filled in for new products.');
-    line('5. Up to ${ProductImportColumns.maxRows} products per file. Save it as Excel (.xlsx), or in Google Sheets '
-      'use File > Download > .xlsx or .csv.');
+    line('5. Up to ${ProductImportColumns.maxRowsLabel} products per file. Save it as Excel (.xlsx), or in Google '
+      'Sheets use File > Download > .xlsx or .csv.');
     line('6. Google Sheets app on a phone: tap the three-dot menu > Share & export > Save as > Excel (.xlsx), then '
       'upload that copy.');
     line('7. In the app, open Products, tap the upload icon (Bulk upload) and choose the file. Nothing is saved '
@@ -299,7 +300,10 @@ class ProductTemplate {
         frozenRows: 1,
         validations: [
           if (categoryList != null) XlsxListValidation(range(ProductImportField.category), categoryList),
-          XlsxListValidation(range(ProductImportField.gender), '"Men,Women"'),
+          XlsxListValidation(
+            range(ProductImportField.gender),
+            '"${[for (var code in ProductGender.values) ProductGender.label(code)].join(',')}"',
+          ),
           XlsxListValidation(range(ProductImportField.hidden), '"Yes,No"'),
         ],
       ),

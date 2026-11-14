@@ -42,12 +42,63 @@ class SpreadsheetTable {
   /// Rows below the header; completely empty rows are left out.
   final List<SpreadsheetRow> rows;
 
+  /// Non-empty rows above the header (at most
+  /// [SpreadsheetTable.headerChoiceRows]), e.g. an export's title, so the
+  /// admin can pick another header row ([withHeaderRow]).
+  final List<SpreadsheetRow> leadingRows;
+
   const SpreadsheetTable({
     required this.sheetName,
     required this.headerRowNumber,
     required this.headers,
     required this.rows,
+    this.leadingRows = const [],
   });
+
+  /// Rows offered as the header row: the first non-empty rows of the sheet.
+  static const headerChoiceRows = 20;
+
+  /// Rows to choose the header row from: the rows above the header, the
+  /// header itself (with [headers] as its cells), then data rows, about
+  /// [headerChoiceRows] in all.
+  List<SpreadsheetRow> get headerRowChoices {
+    var header = SpreadsheetRow(rowNumber: headerRowNumber, cells: headers);
+    var below = headerChoiceRows - leadingRows.length - 1;
+    return [...leadingRows, header, ...rows.take(below < 1 ? 1 : below)];
+  }
+
+  /// The same sheet read with row [rowNumber] as the header row: rows above
+  /// it become [leadingRows], rows below it the data rows. Null when the
+  /// sheet has no non-empty row with that number. The table is as wide as
+  /// the last column with text in the new header or data rows.
+  SpreadsheetTable ? withHeaderRow(int rowNumber) {
+    if (rowNumber == headerRowNumber) return this;
+    var all = [...leadingRows, SpreadsheetRow(rowNumber: headerRowNumber, cells: headers), ...rows];
+    var index = all.indexWhere((row) => row.rowNumber == rowNumber);
+    if (index < 0) return null;
+    int lastText(List<String> cells) {
+      for (var i = cells.length - 1; i >= 0; i--) {
+        if (cells[i].trim().isNotEmpty) return i;
+      }
+      return -1;
+    }
+    var width = 0;
+    for (var row in all.skip(index)) {
+      var last = lastText(row.cells) + 1;
+      if (last > width) width = last;
+    }
+    List<String> sized(List<String> cells) => [for (var i = 0; i < width; i++) i < cells.length ? cells[i] : ''];
+    return SpreadsheetTable(
+      sheetName: sheetName,
+      headerRowNumber: rowNumber,
+      headers: sized(all[index].cells),
+      rows: [
+        for (var row in all.skip(index + 1))
+          if (lastText(row.cells) >= 0) SpreadsheetRow(rowNumber: row.rowNumber, cells: sized(row.cells)),
+      ],
+      leadingRows: all.sublist(index < headerChoiceRows ? 0 : index - headerChoiceRows, index),
+    );
+  }
 }
 
 class SpreadsheetRow {
@@ -115,8 +166,13 @@ class ProductImportColumn {
 
 class ProductImportColumns {
 
-  /// Rows imported from one file at most.
-  static const maxRows = 500;
+  /// Rows read from one file at most (ERP exports have one row per size and
+  /// color, so a few thousand products can be 10,000+ rows). They are saved
+  /// in batches, so the size of a file only changes how long it takes.
+  static const maxRows = 20000;
+
+  /// [maxRows] as the app shows it.
+  static const maxRowsLabel = '20,000';
 
   static const all = <ProductImportColumn>[
     ProductImportColumn(
@@ -148,7 +204,7 @@ class ProductImportColumns {
       field: ProductImportField.gender,
       header: 'Gender',
       required: true,
-      help: 'Men or Women.',
+      help: 'Men, Women, Unisex, Boys, Girls or Kids.',
       example: 'Men',
     ),
     ProductImportColumn(
@@ -246,6 +302,17 @@ class ProductImportColumns {
       .replaceAll(RegExp(r'[^a-z0-9]'), '');
   }
 
+  /// Whether [headers] are the template's: every required column is named
+  /// (any other column is ignored). Other files, e.g. ERP exports, are
+  /// imported with a column matching (product_import_mapping.dart).
+  static bool matchesTemplate(List<String> headers) {
+    var found = {
+      for (var header in headers)
+        if (match(header) case var field?) field,
+    };
+    return requiredColumns.every((column) => found.contains(column.field));
+  }
+
   /// The column a header names (its [ProductImportColumn.header] or an
   /// alias), or null for an unknown column.
   static ProductImportField ? match(String header) {
@@ -307,6 +374,14 @@ class ProductImportRow {
   /// Problems that do not stop the import, e.g. a possible duplicate.
   final List<ProductImportIssue> warnings;
 
+  /// Column-matched files whose rows are grouped into products: the file
+  /// rows (row numbers) this product was made from, in file order, the
+  /// first one being [rowNumber]. Empty for a product made from one row.
+  final List<int> sourceRows;
+
+  /// The grouped rows have different prices; the lowest one is used.
+  final bool priceVaries;
+
   const ProductImportRow({
     required this.rowNumber,
     required this.sku,
@@ -317,10 +392,31 @@ class ProductImportRow {
     this.changes = const [],
     this.errors = const [],
     this.warnings = const [],
+    this.sourceRows = const [],
+    this.priceVaries = false,
   });
 
   bool get isImportable =>
     draft != null && (action == ProductImportAction.create || action == ProductImportAction.update);
+
+  /// Number of file rows this product was made from (1 for an ungrouped row).
+  int get sourceRowCount => sourceRows.length > 1 ? sourceRows.length : 1;
+
+  /// A copy with [draft] replaced (e.g. a new category's real id); the other
+  /// values are kept.
+  ProductImportRow withDraft(ProductDraft draft) => ProductImportRow(
+    rowNumber: rowNumber,
+    sku: sku,
+    title: title,
+    action: action,
+    draft: draft,
+    existing: existing,
+    changes: changes,
+    errors: errors,
+    warnings: warnings,
+    sourceRows: sourceRows,
+    priceVaries: priceVaries,
+  );
 }
 
 class ProductImportPlan {
@@ -339,6 +435,16 @@ class ProductImportPlan {
   final List<String> notices;
   final List<ProductImportRow> rows;
 
+  /// Column-matched (non-template) files: the data rows read from the file,
+  /// before rows were grouped into products. Null for the template.
+  final int ? sourceRowCount;
+
+  /// Categories the column matching creates ("New category ..."), with
+  /// provisional ids ([ProductImportCategories.isNew]); they are created
+  /// when the import starts, and the rows' drafts point at these ids until
+  /// then.
+  final List<CategoryEntity> newCategories;
+
   const ProductImportPlan({
     required this.fileName,
     required this.sheetName,
@@ -346,7 +452,12 @@ class ProductImportPlan {
     required this.fileErrors,
     required this.notices,
     required this.rows,
+    this.sourceRowCount,
+    this.newCategories = const [],
   });
+
+  /// Made with a column matching instead of the template's columns.
+  bool get isMapped => sourceRowCount != null;
 
   int _count(ProductImportAction action) => rows.where((row) => row.action == action).length;
 
@@ -355,6 +466,9 @@ class ProductImportPlan {
   int get unchangedCount => _count(ProductImportAction.unchanged);
   int get invalidCount => _count(ProductImportAction.invalid);
   int get warningCount => rows.where((row) => row.warnings.isNotEmpty).length;
+
+  /// Grouped products whose rows had different prices (the lowest is used).
+  int get priceVariesCount => rows.where((row) => row.priceVaries).length;
 
   /// Rows that will be written, in file order.
   List<ProductImportRow> get importableRows => fileErrors.isNotEmpty
@@ -408,7 +522,14 @@ class ProductImportResult {
   /// One outcome per imported row, in file order.
   final List<ProductImportOutcome> outcomes;
 
-  const ProductImportResult(this.outcomes);
+  /// Categories created for this import, by their provisional id in the
+  /// plan ([ProductImportPlan.newCategories]).
+  final Map<String, CategoryEntity> createdCategories;
+
+  const ProductImportResult(this.outcomes, {this.createdCategories = const {}});
+
+  ProductImportResult withCreatedCategories(Map<String, CategoryEntity> categories) =>
+    ProductImportResult(outcomes, createdCategories: categories);
 
   int get created => outcomes.where((o) => o.succeeded && o.action == ProductImportAction.create).length;
   int get updated => outcomes.where((o) => o.succeeded && o.action == ProductImportAction.update).length;

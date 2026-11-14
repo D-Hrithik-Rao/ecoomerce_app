@@ -612,11 +612,23 @@ The upload icon sits in the app bar. Below 360 dp it is in the *Add products* me
 | Column | New product | Notes |
 |---|---|---|
 | SKU | required | The key. A row whose SKU already exists **updates** that product (switch *Update existing products*, on by default). |
-| Title, Category, Gender, Price, Sizes, Colors, Image URLs | required | Category as named in the app; Gender Men/Women; Sizes and Colors separated by commas; colors by name (Black, Navy, Maroon…) or `Name #RRGGBB`; image links must start with `https://`. |
+| Title, Category, Gender, Price, Sizes, Colors, Image URLs | required | Category as named in the app; Gender Men/Women/Unisex/Boys/Girls/Kids; Sizes and Colors separated by commas; colors by name (Black, Navy, Maroon…) or `Name #RRGGBB`; image links must start with `https://`. |
 | Discounted price, Stock, Description, Hidden | optional | In an update row, an **empty cell keeps the current value**, so a file with only SKU + Stock updates stock. Enter 0 to remove a discount. |
 
+**ERP exports: "Match your columns" (added 2026-11-14)**
+- A file whose header row lacks a required template column (e.g. an ERP item export: `SNO., SYSTEM ITEM CODE, ITEM CODE, … SHADE NAME, PACK NAME, MRP`) opens *Match your columns* instead of the preview. The template keeps working exactly as before.
+- **Header row:** found automatically (the first row with two known column names); the admin can pick another one of the first rows.
+- **Columns:** each product field gets a drop-down of the file's columns (with an example value), suggested by header name (`ITEM CODE` → SKU, `MRP` → Price, `PACK NAME` → Sizes, `SHADE NAME` → Colors, `ITEM NAME W/O SHADE` → Title) and, for Gender, by the values (`BOYS`, `GIRLS`, `UNISEX`); Category then takes the next `LEVEL` column. Gender, Category, Sizes, Colors and Hidden can also take a fixed value (for every product, or when the cell is empty).
+- **Values:** every Gender value of the file is matched to a gender, every Category value to an existing category or *New category "…"* (created through the normal category path when the import starts). Placeholders such as `(NIL)`, `NA`, `-` count as empty.
+- **Grouping:** *One product for several rows* combines the rows with the same value in a column (suggested: the "W/O SHADE" column), optionally one product per color. A product gets every size and color of its rows in file order (leading zeros removed only when ticked), the lowest price (the preview flags *Price varies*), the summed stock, and an SKU made from the grouping value (`BOYS KURTA SUIT 7548` → `BOYS-KURTA-SUIT-7548`, with a short code when it would be too long or clash), so the same products are updated on the next upload whatever the row order. Unknown color names get the swatch of a color they name (`NAVY BLUE CHECKS` → navy) or grey with a warning. The screen shows *N rows → M products*.
+- **Saved per business:** after the import the matching is saved in `Businesses/{bid}/Settings/importMapping` (admins only, validated by firestore.rules). The next file with the same headers goes straight to the preview (*Columns matched as last time*, with *Change column matching*).
+- **Large files:** up to 20,000 rows per file (no 500-product limit), written in sequential batches of 50 with a progress bar.
+- **Gender:** products now use 1 Men, 2 Women, 3 Unisex, 4 Boys, 5 Girls, 6 Kids (editor chips, template drop-down, import synonyms such as Boys/Girls/Kids/Gents). The shopper's own signup gender is unchanged.
+- **Deploy:** the owner must redeploy `firestore.rules` (product gender 3-6 and `Settings/importMapping`).
+- **Code:** `lib/domain/admin/bulk/{product_import_mapping,product_import_mapper,product_import_suggestions}.dart`, `lib/data/admin/repository/product_import_mapping_repository_impl.dart`, `lib/presentation/admin/products/widgets/import/import_mapping_view.dart`, `lib/domain/product/product_gender.dart`. Tests use `test/fixtures/import/erp_report.xlsx`, a made-up export with the same layout (written by `tool/import_fixtures/gen_erp_fixture.dart`); client files are never put in the repository.
+
 **Safety**
-- Each file holds at most 500 rows and 5 MB.
+- Each file holds at most 20,000 rows and 5 MB.
 - Rows with errors are skipped and listed.
 - Ambiguous or risky values are refused with a message that says what to type:
   - "50%" in a price cell (it would have been saved as ₹0.50).

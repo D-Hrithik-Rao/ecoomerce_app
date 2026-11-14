@@ -149,6 +149,14 @@ describe('firestore.rules: two-business isolation matrix', function () {
     }, (bid) => ADMIN[bid]],
     ['update Settings/store', (db, bid, actor) => updateDoc(doc(db, bp(bid, 'Settings/store')),
       { shippingFee: 49, ...stamp(uidOf[actor]) }), (bid) => [...ADMIN[bid], 'sa']],
+    // The bulk upload's column matching: its own admins only, not even the Super Admin.
+    ['get Settings/importMapping', (db, bid) => getDoc(doc(db, bp(bid, 'Settings/importMapping'))),
+      (bid) => ADMIN[bid]],
+    ['set Settings/importMapping', (db, bid, actor) => setDoc(doc(db, bp(bid, 'Settings/importMapping')), {
+      version: 1, headerRow: 1, headers: 'SKU\u001fTitle', columns: { sku: 'SKU' }, fixedValues: {},
+      groupBy: '', groupByColor: false, trimLeadingZeros: false, genderValues: {}, categoryValues: {},
+      ...stamp(uidOf[actor]),
+    }), (bid) => ADMIN[bid]],
     ['list Users', (db, bid) => getDocs(collection(db, bp(bid, 'Users'))),
       (bid) => ADMIN[bid]],
     ["get the shopper's profile", (db, bid) => getDoc(doc(db, bp(bid, `Users/${SHOPPER_UID[bid]}`))),

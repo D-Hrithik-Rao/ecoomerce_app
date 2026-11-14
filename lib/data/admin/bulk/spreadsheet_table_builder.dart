@@ -31,12 +31,18 @@ class RawSheetRow {
 ///   column with values but no name gets the header '' (the planner reports
 ///   it), and empty columns on the right are dropped;
 /// - every row below the header gets one text per column and completely
-///   empty rows are left out.
+///   empty rows are left out;
+/// - the non-empty rows above the header are kept as
+///   [SpreadsheetTable.leadingRows] (as wide as their own last text), so the
+///   admin can choose another header row.
 class SpreadsheetTableBuilder {
-  static const headerSearchRows = 20;
+  static const headerSearchRows = SpreadsheetTable.headerChoiceRows;
 
-  /// Rows read at most; larger files are refused before planning.
-  static const maxReadRows = 10000;
+  /// Data rows read at most; larger files are refused before planning.
+  static const maxReadRows = ProductImportColumns.maxRows;
+
+  static const tooManyRows = 'The file has more than ${ProductImportColumns.maxRowsLabel} rows. '
+    'Split it into files of at most ${ProductImportColumns.maxRowsLabel} rows and upload them one by one.';
 
   /// Columns read at most (a stray value far to the right would otherwise
   /// make every row that wide).
@@ -46,6 +52,7 @@ class SpreadsheetTableBuilder {
   static SpreadsheetTable ? build(String sheetName, Iterable<RawSheetRow> rows) {
     var candidates = <RawSheetRow>[];
     RawSheetRow ? header;
+    var leading = <RawSheetRow>[];
     var data = <RawSheetRow>[];
 
     for (var row in rows) {
@@ -53,14 +60,14 @@ class SpreadsheetTableBuilder {
       if (header != null) {
         data.add(row);
         if (data.length > maxReadRows) {
-          throw const SpreadsheetReadException('The file has more than 10,000 rows. Upload at most '
-            '${ProductImportColumns.maxRows} products per file.');
+          throw const SpreadsheetReadException(tooManyRows);
         }
         continue;
       }
       candidates.add(row);
       if (_knownColumns(row) >= 2) {
         header = row;
+        leading = candidates.sublist(0, candidates.length - 1);
         candidates.clear();
       } else if (candidates.length == headerSearchRows) {
         header = candidates.first;
@@ -94,11 +101,25 @@ class SpreadsheetTableBuilder {
       tableRows.add(SpreadsheetRow(rowNumber: row.rowNumber, cells: cells));
     }
 
+    var leadingRows = <SpreadsheetRow>[];
+    for (var row in leading) {
+      var last = -1;
+      for (var entry in row.cells.entries) {
+        if (entry.key > last && entry.key < maxColumns && clean(entry.value).isNotEmpty) last = entry.key;
+      }
+      var width = last + 1 > headers.length ? last + 1 : headers.length;
+      leadingRows.add(SpreadsheetRow(
+        rowNumber: row.rowNumber,
+        cells: [for (var i = 0; i < width; i++) clean(row.cells[i] ?? '')],
+      ));
+    }
+
     return SpreadsheetTable(
       sheetName: sheetName,
       headerRowNumber: header.rowNumber,
       headers: headers,
       rows: tableRows,
+      leadingRows: leadingRows,
     );
   }
 

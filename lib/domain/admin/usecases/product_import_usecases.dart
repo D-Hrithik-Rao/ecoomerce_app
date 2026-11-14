@@ -4,9 +4,14 @@ import 'package:dartz/dartz.dart';
 import 'package:babli_fashion/core/usecase/usecase.dart';
 import 'package:babli_fashion/service_locator.dart';
 
+import 'package:babli_fashion/domain/category/entity/category.dart';
+
 import '../bulk/product_import.dart';
+import '../bulk/product_import_mapper.dart';
+import '../bulk/product_import_mapping.dart';
 import '../bulk/product_import_planner.dart';
 import '../bulk/product_spreadsheet_codec.dart';
+import '../entities/product_draft.dart';
 import '../repository/admin_repositories.dart';
 
 // Bulk product upload: read the file, load the store data, plan (preview),
@@ -59,25 +64,63 @@ class PlanProductImportParams {
   final ProductImportContext context;
   final bool updateExisting;
 
+  /// For a file that is not the template: how its columns become products.
+  /// Null plans the template's columns.
+  final ProductImportMapping ? mapping;
+
   const PlanProductImportParams({
     required this.table,
     required this.fileName,
     required this.context,
     required this.updateExisting,
+    this.mapping,
   });
+
+  /// [ProductImportPlanner] for the template, [ProductImportMapper] with a
+  /// [mapping].
+  ProductImportPlan plan(String Function() newProductId) {
+    var mapping = this.mapping;
+    if (mapping == null) {
+      return ProductImportPlanner.plan(
+        table: table,
+        fileName: fileName,
+        context: context,
+        updateExisting: updateExisting,
+        newProductId: newProductId,
+      );
+    }
+    return ProductImportMapper.plan(
+      table: table,
+      fileName: fileName,
+      mapping: mapping,
+      context: context,
+      updateExisting: updateExisting,
+      newProductId: newProductId,
+    );
+  }
 }
 
 /// Builds the preview. Nothing is written.
 class PlanProductImportUseCase implements UseCase<ProductImportPlan, PlanProductImportParams> {
   @override
   Future<ProductImportPlan> call({PlanProductImportParams ? params}) async {
-    return ProductImportPlanner.plan(
-      table: params!.table,
-      fileName: params.fileName,
-      context: params.context,
-      updateExisting: params.updateExisting,
-      newProductId: sl<AdminProductRepository>().newProductId,
-    );
+    return params!.plan(sl<AdminProductRepository>().newProductId);
+  }
+}
+
+/// The business's saved column matching (Right(null) when there is none).
+class GetProductImportMappingUseCase implements UseCase<Either<String, ProductImportMapping ?>, dynamic> {
+  @override
+  Future<Either<String, ProductImportMapping ?>> call({dynamic params}) {
+    return sl<ProductImportMappingRepository>().getMapping();
+  }
+}
+
+/// Saves the column matching for the next file with the same layout.
+class SaveProductImportMappingUseCase implements UseCase<Either<String, ProductImportMapping>, ProductImportMapping> {
+  @override
+  Future<Either<String, ProductImportMapping>> call({ProductImportMapping ? params}) {
+    return sl<ProductImportMappingRepository>().saveMapping(params!);
   }
 }
 
@@ -92,7 +135,11 @@ class ImportProductsParams {
 }
 
 /// Saves the plan's create and update rows; invalid and unchanged rows are
-/// skipped.
+/// skipped. The new categories of a column matching
+/// ([ProductImportPlan.newCategories]) that the rows use are created first,
+/// through the same path as the Categories screen, and the rows then point
+/// at them; the result lists them ([ProductImportResult.createdCategories]).
+/// When a category can not be created nothing else is written.
 class ImportProductsUseCase implements UseCase<Either<String, ProductImportResult>, ImportProductsParams> {
   @override
   Future<Either<String, ProductImportResult>> call({ImportProductsParams ? params}) async {
@@ -104,7 +151,35 @@ class ImportProductsUseCase implements UseCase<Either<String, ProductImportResul
     if (rows.isEmpty) {
       return const Left('There is nothing to import.');
     }
-    return sl<AdminProductRepository>().importProducts(rows, onProgress: params.onProgress);
+    var repository = sl<AdminProductRepository>();
+
+    var needed = {
+      for (var row in rows)
+        if (ProductImportCategories.isNew(row.draft!.categoryId)) row.draft!.categoryId,
+    };
+    var created = <String, CategoryEntity>{};
+    for (var category in plan.newCategories) {
+      if (!needed.contains(category.categoryId)) continue;
+      var saved = await repository.saveCategory(CategoryDraft(categoryId: null, title: category.title, image: ''));
+      String ? error;
+      saved.fold((message) => error = message, (value) => created[category.categoryId] = value);
+      if (error != null) {
+        return Left('The category "${category.title}" could not be created, so no products were imported. $error');
+      }
+    }
+    if (needed.isNotEmpty) {
+      rows = [
+        for (var row in rows)
+          if (!ProductImportCategories.isNew(row.draft!.categoryId))
+            row
+          else if (created[row.draft!.categoryId] case var category?)
+            row.withDraft(row.draft!.copyWith(categoryId: category.categoryId)),
+      ];
+      if (rows.isEmpty) return const Left('There is nothing to import.');
+    }
+
+    var result = await repository.importProducts(rows, onProgress: params.onProgress);
+    return result.map((imported) => imported.withCreatedCategories(created));
   }
 }
 

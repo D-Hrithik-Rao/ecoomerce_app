@@ -1073,6 +1073,16 @@ describe('firestore.rules (Babli store, business paths)', function () {
       assert.equal(outOfStock.data().count, 1);
     });
 
+    for (const [gender, label] of [[3, 'Unisex'], [4, 'Boys'], [5, 'Girls'], [6, 'Kids']]) {
+      it(`allows a product for ${label} (gender ${gender}); 1 Men and 2 Women keep working`, async function () {
+        await allowed(setDoc(productRef(db.admin, `g${gender}`), { ...productMap(`g${gender}`, { gender }), ...stamp() }));
+      });
+    }
+
+    it('a shopper profile gender is still only 1 or 2', async function () {
+      await denied(setDoc(userRef(db.nora, UID.nora), signupDoc(UID.nora, { gender: 3 })));
+    });
+
     it('allows a product without photos yet (images [])', async function () {
       await allowed(setDoc(productRef(db.admin, 'nophoto'), { ...productMap('nophoto'), images: [], ...stamp() }));
     });
@@ -1080,7 +1090,9 @@ describe('firestore.rules (Babli store, business paths)', function () {
     for (const [name, overrides] of [
       ['salesNumber 20.5 (not a whole number)', { salesNumber: 20.5 }],
       ["gender '1' (string)", { gender: '1' }],
-      ['gender 3', { gender: 3 }],
+      ['gender 0', { gender: 0 }],
+      ['gender 7', { gender: 7 }],
+      ['gender 4.5', { gender: 4.5 }],
       ['colors []', { colors: [] }],
       ['rgb [0, 0]', { colors: [{ title: 'Black', rgb: [0, 0] }] }],
       ['rgb with 4 values', { colors: [{ title: 'Black', rgb: [0, 0, 0, 0] }] }],

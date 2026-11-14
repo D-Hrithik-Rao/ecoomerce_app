@@ -98,7 +98,7 @@
           "path": "Businesses/babli/Products/newProduct01",
           "data": {
             "categoryId": "men", "colors": [{"title": "White", "rgb": [255, 255, 255]}], "createdDate": "<timestamp>",
-            "discountedPrice": 1199.0, "gender": 1,
+            "discountedPrice": 1199.0, "gender": 4,
             "images": ["https://res.cloudinary.com/demo/image/upload/businesses/babli/Products/newProduct01/front.jpg"],
             "price": 1499.0, "sizes": ["M", "L"], "productId": "newProduct01", "salesNumber": 0, "title": "Linen Shirt",
             "stock": 10, "archived": false, "description": "Breathable linen", "sku": "BF-LINEN-01",
@@ -223,6 +223,29 @@
             "target": {"type": "integration", "id": "cod"},
             "details": {"enabled": "true", "extraCharge": "20", "maxOrderValue": "5000"},
             "createdAt": "<serverTimestamp>"
+          }
+        }
+      ]
+    },
+    "importMapping": {
+      "actor": "admin admin1 (bulk upload: the column matching of an ERP export, saved after an import; no audit entry)",
+      "commit": "single",
+      "writes": [
+        {
+          "op": "set",
+          "path": "Businesses/babli/Settings/importMapping",
+          "data": {
+            "version": 1, "headerRow": 3,
+            "headers": "SNO.\u001fITEM CODE\u001fLEVEL1\u001fLEVEL2\u001fITEM NAME W/O SHADE\u001fSHADE NAME\u001fPACK NAME\u001fMRP\u001f\u001f",
+            "columns": {
+              "sku": "ITEM CODE", "title": "ITEM NAME W/O SHADE", "category": "LEVEL2", "gender": "LEVEL1",
+              "price": "MRP", "sizes": "PACK NAME", "colors": "SHADE NAME"
+            },
+            "fixedValues": {"category": "men", "gender": "3", "colors": "Assorted"},
+            "groupBy": "ITEM NAME W/O SHADE", "groupByColor": false, "trimLeadingZeros": true,
+            "genderValues": {"boys": 4, "girls": 5, "uniform": 6},
+            "categoryValues": {"kurta sets": "men", "frocks": "women"},
+            "updatedAt": "<serverTimestamp>", "updatedBy": "admin1"
           }
         }
       ]

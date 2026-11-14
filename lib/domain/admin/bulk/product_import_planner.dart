@@ -1,6 +1,7 @@
 import 'package:babli_fashion/domain/category/entity/category.dart';
 import 'package:babli_fashion/domain/product/entities/color.dart';
 import 'package:babli_fashion/domain/product/entities/product.dart';
+import 'package:babli_fashion/domain/product/product_gender.dart';
 
 import '../entities/product_draft.dart';
 import '../product_draft_validator.dart';
@@ -33,7 +34,9 @@ import 'product_import_values.dart';
 /// - Category: id or title (case-insensitive, spaces collapsed) of a
 ///   category in the context; a title shared by several categories asks for
 ///   the id. Gender (any case, punctuation ignored, so "Men's" works):
-///   Men/Mens/Man/Male/M/1 or Women/Womens/Woman/Female/F/W/Ladies/Lady/2.
+///   Men/Mens/Man/Male/Gents/M/1, Women/Womens/Woman/Female/F/W/Ladies/Lady/2,
+///   Unisex/Both/3, Boys/Boy/4, Girls/Girl/5 or Kids/Children/Baby/Infant/6
+///   (ProductImportValues.parseGender, codes of ProductGender).
 ///   Prices: number with optional ₹, Rs, INR, "/-" and thousands separators
 ///   (Indian grouping too; the last group has 3 digits, so a decimal comma
 ///   such as "149,50" is refused) and at most 2 decimals (so "1.499" written
@@ -151,7 +154,8 @@ class ProductImportPlanner {
     if (columns.isNotEmpty && rows.isEmpty) {
       fileErrors.add('The file has no products. Add one product per row below the header row and upload it again.');
     } else if (rows.length > ProductImportColumns.maxRows) {
-      fileErrors.add('The file has ${rows.length} products. Upload at most ${ProductImportColumns.maxRows} '
+      // The reader refuses such files first; this guards tables built otherwise.
+      fileErrors.add('The file has ${rows.length} products. Upload at most ${ProductImportColumns.maxRowsLabel} '
         'products per file: split it into smaller files.');
     }
 
@@ -296,7 +300,8 @@ class _RowPlanner {
     if (usable(ProductImportField.gender)) {
       gender = ProductImportValues.parseGender(text(ProductImportField.gender));
       if (gender == null) {
-        error(ProductImportField.gender, 'Gender ${_quote(text(ProductImportField.gender))} is not valid. Enter Men or Women.');
+        error(ProductImportField.gender, 'Gender ${_quote(text(ProductImportField.gender))} is not valid. '
+          'Enter ${ProductGender.choices}.');
       }
     }
 

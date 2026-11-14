@@ -150,8 +150,8 @@ describe('firestore.rules: the store app\'s client writes (store_writes.json)', 
 
   it('covers every scenario of the fixture', function () {
     assert.deepEqual(Object.keys(STORE.scenarios).sort(), [
-      'adminRemoval', 'cartAdd', 'favoriteAdd', 'integrationSave', 'orderCancel', 'orderConfirm', 'orderCreate',
-      'productCreate', 'productUpdate', 'signup', 'storeSettings', 'userStatus',
+      'adminRemoval', 'cartAdd', 'favoriteAdd', 'importMapping', 'integrationSave', 'orderCancel', 'orderConfirm',
+      'orderCreate', 'productCreate', 'productUpdate', 'signup', 'storeSettings', 'userStatus',
     ]);
   });
 
@@ -218,8 +218,92 @@ describe('firestore.rules: the store app\'s client writes (store_writes.json)', 
   describe('business admin', function () {
     it('creates a product with its SKU', async function () {
       await allowed(replay(as(UID.admin), 'productCreate'));
-      assert.equal((await read(B('Products/newProduct01'))).sku, 'BF-LINEN-01');
+      const product = await read(B('Products/newProduct01'));
+      assert.equal(product.sku, 'BF-LINEN-01');
+      assert.equal(product.gender, 4);
     });
+
+    it('product gender: 1 Men, 2 Women, 3 Unisex, 4 Boys, 5 Girls, 6 Kids; nothing else', async function () {
+      for (const gender of [1, 2, 3, 5, 6]) {
+        await allowed(replay(as(UID.admin), 'productCreate', {}, (w) => {
+          w[0].data.gender = gender;
+          return w;
+        }));
+      }
+      for (const gender of [0, 7, -1, 3.5, '3']) {
+        await denied(replay(as(UID.admin), 'productCreate', {}, (w) => {
+          w[0].data.gender = gender;
+          return w;
+        }));
+      }
+    });
+
+    it('saves the bulk upload column matching (Settings/importMapping), without an audit entry', async function () {
+      await allowed(replay(as(UID.admin), 'importMapping'));
+      const saved = await read(B('Settings/importMapping'));
+      assert.equal(saved.headerRow, 3);
+      assert.deepEqual(saved.genderValues, { boys: 4, girls: 5, uniform: 6 });
+      assert.equal(saved.updatedBy, UID.admin);
+      // Saving it again replaces it; admins read it back.
+      await allowed(replay(as(UID.admin), 'importMapping', {}, (w) => {
+        w[0].data.trimLeadingZeros = false;
+        w[0].data.categoryValues = {};
+        return w;
+      }));
+      await allowed(getDoc(doc(as(UID.admin), B('Settings/importMapping'))));
+      await allowed(getDoc(doc(as(UID.admin2), B('Settings/importMapping'))));
+    });
+
+    it('the column matching is not public: shoppers and visitors can not read or write it', async function () {
+      await allowed(replay(as(UID.admin), 'importMapping'));
+      await denied(getDoc(doc(as(UID.alice), B('Settings/importMapping'))));
+      await denied(getDoc(doc(testEnv.unauthenticatedContext().firestore(), B('Settings/importMapping'))));
+      await denied(replay(as(UID.alice), 'importMapping', {}, (w) => {
+        w[0].data.updatedBy = UID.alice;
+        return w;
+      }));
+      // Other Settings documents stay closed, and the store settings stay public.
+      await denied(replay(as(UID.admin), 'importMapping', {}, (w) => [{ ...w[0], path: B('Settings/other') }]));
+      await allowed(getDoc(doc(testEnv.unauthenticatedContext().firestore(), B('Settings/store'))));
+    });
+
+    it('the column matching follows the lock like every admin write', async function () {
+      await asRoot((root) => updateDoc(doc(root, 'Businesses/babli'), { status: 'locked', lockMode: 'admin', lockReason: 'AMC unpaid' }));
+      await denied(replay(as(UID.admin), 'importMapping'));
+    });
+
+    for (const [name, tamper] of [
+      ['an unknown key', (d) => { d.notes = 'x'; }],
+      ['no stamp', (d) => { delete d.updatedAt; }],
+      ['a stamp of another user', (d) => { d.updatedBy = UID.admin2; }],
+      ['another version', (d) => { d.version = 2; }],
+      ['headerRow 0', (d) => { d.headerRow = 0; }],
+      ['headerRow 2.5', (d) => { d.headerRow = 2.5; }],
+      ['headers as a list', (d) => { d.headers = ['SKU', 'Title']; }],
+      ['headers longer than 30300 characters', (d) => { d.headers = 'x'.repeat(30301); }],
+      ['a column for an unknown field', (d) => { d.columns.supplier = 'X'; }],
+      ['a column that is not text', (d) => { d.columns.price = 7; }],
+      ['a column given as a map', (d) => { d.columns.sku = { column: 'ITEM CODE' }; }],
+      ['a column longer than 200 characters', (d) => { d.columns.title = 'x'.repeat(201); }],
+      ['a fixed value for a field that takes none', (d) => { d.fixedValues.price = '99'; }],
+      ['a fixed value that is not text', (d) => { d.fixedValues.gender = 3; }],
+      ['a fixed value longer than 200 characters', (d) => { d.fixedValues.sizes = 'x'.repeat(201); }],
+      ['no fixedValues map', (d) => { delete d.fixedValues; }],
+      ['groupBy that is not text', (d) => { d.groupBy = ['A']; }],
+      ['groupByColor that is not a bool', (d) => { d.groupByColor = 'yes'; }],
+      ['a gender code 7', (d) => { d.genderValues.uniform = 7; }],
+      ['a gender code as text', (d) => { d.genderValues.uniform = '6'; }],
+      ['more than 200 gender values', (d) => { d.genderValues = Object.fromEntries(Array.from({ length: 201 }, (_, i) => [`v${i}`, 1])); }],
+      ['a category that is not text', (d) => { d.categoryValues.frocks = { id: 'women' }; }],
+      ['more than 500 category values', (d) => { d.categoryValues = Object.fromEntries(Array.from({ length: 501 }, (_, i) => [`v${i}`, 'men'])); }],
+    ]) {
+      it(`the column matching is refused with ${name}`, async function () {
+        await denied(replay(as(UID.admin), 'importMapping', {}, (w) => {
+          tamper(w[0].data);
+          return w;
+        }));
+      });
+    }
 
     it('a product without an SKU, or by a shopper, is refused', async function () {
       await denied(replay(as(UID.admin), 'productCreate', {}, (w) => {

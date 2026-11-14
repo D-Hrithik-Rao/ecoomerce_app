@@ -12,7 +12,8 @@ class ProductDraft {
   final String title;
   final String categoryId;
 
-  /// 1 = Men, 2 = Women (same values as the customer app).
+  /// A [ProductGender] code: 1 = Men, 2 = Women, 3 = Unisex, 4 = Boys,
+  /// 5 = Girls, 6 = Kids.
   final int gender;
   final num price;
 

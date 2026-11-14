@@ -1,4 +1,5 @@
 import 'package:babli_fashion/domain/product/entities/color.dart';
+import 'package:babli_fashion/domain/product/product_gender.dart';
 
 import '../product_color_presets.dart';
 
@@ -107,16 +108,19 @@ class ProductImportValues {
     return (negative, value);
   }
 
-  /// 1 = Men, 2 = Women.
+  /// A [ProductGender] code: 1 = Men, 2 = Women, 3 = Unisex, 4 = Boys,
+  /// 5 = Girls, 6 = Kids. Any case, punctuation ignored ("Men's", "BOYS").
   static int ? parseGender(String text) {
     switch (text.toLowerCase().replaceAll(RegExp('[^a-z0-9]'), '')) {
       case 'men':
       case 'mens':
       case 'man':
       case 'male':
+      case 'gents':
+      case 'gent':
       case 'm':
       case '1':
-        return 1;
+        return ProductGender.men;
       case 'women':
       case 'womens':
       case 'woman':
@@ -126,9 +130,58 @@ class ProductImportValues {
       case 'ladies':
       case 'lady':
       case '2':
-        return 2;
+        return ProductGender.women;
+      case 'unisex':
+      case 'both':
+      case '3':
+        return ProductGender.unisex;
+      case 'boys':
+      case 'boy':
+      case '4':
+        return ProductGender.boys;
+      case 'girls':
+      case 'girl':
+      case '5':
+        return ProductGender.girls;
+      case 'kids':
+      case 'kid':
+      case 'children':
+      case 'child':
+      case 'infant':
+      case 'infants':
+      case 'baby':
+      case 'babies':
+      case '6':
+        return ProductGender.kids;
     }
     return null;
+  }
+
+  static final _placeholders = {'', 'nil', 'na', 'n/a', 'n.a', 'n.a.', 'null', 'none', '-', '--', '.', '#n/a'};
+
+  /// Values an export writes for "nothing": empty, "(NIL)", "NA", "N/A",
+  /// "NULL", "None", "-" (any case, brackets ignored). A column-matched
+  /// (non-template) import treats these cells as empty.
+  static bool isPlaceholder(String text) {
+    var value = text.trim().toLowerCase();
+    if (value.startsWith('(') && value.endsWith(')')) value = value.substring(1, value.length - 1).trim();
+    return _placeholders.contains(value);
+  }
+
+  /// "KURTA PAJAMAS" -> "Kurta Pajamas", "NAVY BLUE/RED" -> "Navy Blue/Red".
+  /// Text with lower-case letters is kept as typed.
+  static String titleCase(String text) {
+    var value = collapseSpaces(text);
+    if (value != value.toUpperCase()) return value;
+    return value.toLowerCase().replaceAllMapped(RegExp(r'(^|[^a-z0-9])([a-z])'), (m) => '${m[1]}${m[2]!.toUpperCase()}');
+  }
+
+  /// "01" -> "1", "007" -> "7", "00" -> "0"; other text unchanged.
+  static String trimLeadingZeros(String text) {
+    var value = text.trim();
+    if (!RegExp(r'^\d{2,}$').hasMatch(value)) return value;
+    var trimmed = value.replaceFirst(RegExp(r'^0+'), '');
+    return trimmed.isEmpty ? '0' : trimmed;
   }
 
   /// Yes/No, Y/N, True/False, 1/0 (Excel booleans arrive as TRUE/FALSE).

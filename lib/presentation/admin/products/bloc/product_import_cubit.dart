@@ -1,4 +1,7 @@
 import 'package:babli_fashion/domain/admin/bulk/product_import.dart';
+import 'package:babli_fashion/domain/admin/bulk/product_import_mapper.dart';
+import 'package:babli_fashion/domain/admin/bulk/product_import_mapping.dart';
+import 'package:babli_fashion/domain/admin/bulk/product_import_suggestions.dart';
 import 'package:babli_fashion/domain/admin/bulk/product_spreadsheet_codec.dart';
 import 'package:babli_fashion/domain/admin/usecases/product_import_usecases.dart';
 import 'package:babli_fashion/service_locator.dart';
@@ -41,8 +44,11 @@ class ProductImportCubit extends Cubit<ProductImportState> {
   bool get wroteProducts => _wroteProducts;
 
   /// A file is being opened, read, checked or imported.
-  bool get isBusy =>
-    state is ProductImportOpening || state is ProductImportReading || state is ProductImportImporting;
+  bool get isBusy {
+    var current = state;
+    return current is ProductImportOpening || current is ProductImportReading || current is ProductImportImporting ||
+      (current is ProductImportMappingStep && current.planning);
+  }
 
   // ------------------------------------------------------------ Template
 
@@ -141,8 +147,10 @@ class ProductImportCubit extends Cubit<ProductImportState> {
   }
 
   /// Loads the store's categories and products, then plans the import of
-  /// [table] for the preview.
-  Future<void> _check(String fileName, SpreadsheetTable table) async {
+  /// [table] for the preview. A file that is not the template goes to "Match
+  /// your columns" first, unless the business's saved mapping fits it (same
+  /// headers and every value matched), or [mapping] is given (trying again).
+  Future<void> _check(String fileName, SpreadsheetTable table, {ProductImportMapping ? mapping}) async {
     _retry = null;
     emit(ProductImportReading(fileName: fileName, checking: true, rowCount: table.rows.length));
     Either<String, ProductImportContext> loaded;
@@ -156,11 +164,27 @@ class ProductImportCubit extends Cubit<ProductImportState> {
     if (storeData == null) {
       _fail(
         loaded.fold((error) => error, (_) => 'Could not load your products and categories.'),
-        retry: () => _check(fileName, table),
+        retry: () => _check(fileName, table, mapping: mapping),
       );
       return;
     }
 
+    if (mapping == null && !ProductImportColumns.matchesTemplate(table.headers)) {
+      await _startMapping(fileName, table, storeData);
+      return;
+    }
+    await _preview(fileName, table, storeData, mapping: mapping);
+  }
+
+  /// Plans [table] (with [mapping] for a file that is not the template) and
+  /// shows the preview.
+  Future<void> _preview(
+    String fileName,
+    SpreadsheetTable table,
+    ProductImportContext storeData, {
+    ProductImportMapping ? mapping,
+    bool usedSavedMapping = false,
+  }) async {
     ProductImportPlan plan;
     try {
       plan = await sl<PlanProductImportUseCase>().call(
@@ -169,6 +193,7 @@ class ProductImportCubit extends Cubit<ProductImportState> {
           fileName: fileName,
           context: storeData,
           updateExisting: _updateExisting,
+          mapping: mapping,
         ),
       );
     } catch (e) {
@@ -176,7 +201,122 @@ class ProductImportCubit extends Cubit<ProductImportState> {
       return;
     }
     if (isClosed) return;
-    emit(ProductImportPreview(fileName: fileName, table: table, storeData: storeData, plan: plan));
+    emit(ProductImportPreview(
+      fileName: fileName,
+      table: table,
+      storeData: storeData,
+      plan: plan,
+      mapping: mapping,
+      usedSavedMapping: usedSavedMapping,
+    ));
+  }
+
+  // ------------------------------------------------------ Column matching
+
+  /// The business's saved mapping, then either the preview (it fits this
+  /// file) or "Match your columns" with suggestions.
+  Future<void> _startMapping(String fileName, SpreadsheetTable table, ProductImportContext storeData) async {
+    Either<String, ProductImportMapping ?> loaded;
+    try {
+      loaded = await sl<GetProductImportMappingUseCase>().call();
+    } catch (e) {
+      loaded = Left('$e');
+    }
+    if (isClosed) return;
+    var saved = loaded.fold<ProductImportMapping?>((_) => null, (mapping) => mapping);
+    var loadError = loaded.fold<String?>((error) => error, (_) => null);
+    _savedMapping = saved;
+
+    if (saved != null) {
+      var savedTable = table.withHeaderRow(saved.headerRow) ?? table;
+      if (saved.matchesLayout(savedTable)) {
+        var mapping = ProductImportSuggestions.suggest(savedTable, storeData.categories, saved: saved);
+        if (ProductImportMapper.problems(savedTable, mapping, storeData.categories).isEmpty) {
+          await _preview(fileName, savedTable, storeData, mapping: mapping, usedSavedMapping: true);
+          return;
+        }
+        _emitMapping(fileName, savedTable, storeData, mapping, fromSaved: true);
+        return;
+      }
+    }
+    var mapping = ProductImportSuggestions.suggest(table, storeData.categories, saved: saved);
+    _emitMapping(fileName, table, storeData, mapping, fromSaved: saved != null, savedMappingError: loadError);
+  }
+
+  void _emitMapping(
+    String fileName,
+    SpreadsheetTable table,
+    ProductImportContext storeData,
+    ProductImportMapping mapping, {
+    bool fromSaved = false,
+    String ? savedMappingError,
+  }) {
+    if (isClosed) return;
+    emit(ProductImportMappingStep(
+      fileName: fileName,
+      table: table,
+      storeData: storeData,
+      mapping: mapping,
+      problems: ProductImportMapper.problems(table, mapping, storeData.categories),
+      productCount: ProductImportMapper.productCount(table, mapping),
+      fromSaved: fromSaved,
+      savedMappingError: savedMappingError,
+    ));
+  }
+
+  /// The business's saved mapping as loaded for the current file.
+  ProductImportMapping ? _savedMapping;
+
+  /// Replaces the column matching (e.g. a value's gender or the grouping).
+  void updateMapping(ProductImportMapping mapping) {
+    var current = state;
+    if (current is! ProductImportMappingStep || current.planning) return;
+    _emitMapping(current.fileName, current.table, current.storeData, mapping,
+      fromSaved: current.fromSaved, savedMappingError: current.savedMappingError);
+  }
+
+  /// Takes [field] from [column] ('' for none). A new gender or category
+  /// column gets its values matched where possible.
+  void setMappingColumn(ProductImportField field, String column) {
+    var current = state;
+    if (current is! ProductImportMappingStep || current.planning) return;
+    var mapping = current.mapping.withSource(field, current.mapping.source(field).copyWith(column: column));
+    if (field == ProductImportField.gender || field == ProductImportField.category) {
+      mapping = ProductImportSuggestions.completeValues(mapping, current.table, current.storeData.categories);
+    }
+    updateMapping(mapping);
+  }
+
+  /// Reads the file again with row [rowNumber] as the header row, and
+  /// suggests the columns again.
+  void setHeaderRow(int rowNumber) {
+    var current = state;
+    if (current is! ProductImportMappingStep || current.planning || current.table.headerRowNumber == rowNumber) return;
+    var table = current.table.withHeaderRow(rowNumber);
+    if (table == null) return;
+    var mapping = ProductImportSuggestions.suggest(table, current.storeData.categories, saved: _savedMapping);
+    _emitMapping(current.fileName, table, current.storeData, mapping,
+      fromSaved: current.fromSaved, savedMappingError: current.savedMappingError);
+  }
+
+  /// Makes the preview with the column matching. Returns what is still to be
+  /// chosen when it can not be used yet.
+  Future<String?> applyMapping() async {
+    var current = state;
+    if (current is! ProductImportMappingStep || current.planning) return null;
+    if (current.problems.isNotEmpty) return current.problems.first;
+    emit(current.copyWith(planning: true));
+    await _preview(current.fileName, current.table, current.storeData, mapping: current.mapping);
+    return null;
+  }
+
+  /// Back from the preview of a column-matched file to "Match your columns".
+  void editMapping() {
+    var current = state;
+    if (current is! ProductImportPreview) return;
+    var mapping = current.mapping;
+    if (mapping == null) return;
+    _emitMapping(current.fileName, current.table, current.storeData, mapping, fromSaved: current.usedSavedMapping);
   }
 
   // -------------------------------------------------------------- Preview
@@ -194,6 +334,7 @@ class ProductImportCubit extends Cubit<ProductImportState> {
           fileName: current.fileName,
           context: current.storeData,
           updateExisting: value,
+          mapping: current.mapping,
         ),
       );
     } catch (e) {
@@ -234,23 +375,44 @@ class ProductImportCubit extends Cubit<ProductImportState> {
         _fail(
           'The import stopped unexpectedly, so some products may already be saved. ($e)\n\n'
             'Try again to check the file against your catalog: rows that were saved show as "No changes".',
-          retry: () => _check(current.fileName, current.table),
+          retry: () => _check(current.fileName, current.table, mapping: current.mapping),
         );
       }
       return;
     }
 
     var imported = result.fold<ProductImportResult?>((_) => null, (value) => value);
-    if (imported != null && imported.created + imported.updated > 0) _productsChanged();
+    if (imported != null && imported.created + imported.updated + imported.createdCategories.length > 0) {
+      _productsChanged();
+    }
     if (isClosed) return;
     if (imported == null) {
       _fail(
         result.fold((error) => error, (_) => 'The import did not start.'),
-        retry: () => _check(current.fileName, current.table),
+        retry: () => _check(current.fileName, current.table, mapping: current.mapping),
       );
       return;
     }
-    emit(ProductImportFinished(plan: plan, result: imported));
+    var mappingError = await _saveMapping(current.mapping, imported);
+    if (isClosed) return;
+    emit(ProductImportFinished(plan: plan, result: imported, mappingSaveError: mappingError));
+  }
+
+  /// Saves the column matching of an imported file for the next one (the
+  /// new categories replaced by the ones created). Returns why it could not
+  /// be saved, or null (also for the template, which has none).
+  Future<String ?> _saveMapping(ProductImportMapping ? mapping, ProductImportResult result) async {
+    if (mapping == null) return null;
+    var saved = mapping.withCreatedCategories(result.createdCategories);
+    try {
+      var outcome = await sl<SaveProductImportMappingUseCase>().call(params: saved);
+      return outcome.fold((error) => error, (value) {
+        _savedMapping = value;
+        return null;
+      });
+    } catch (e) {
+      return '$e';
+    }
   }
 
   void _showProgress(ProductImportPlan plan, int done, int total) {

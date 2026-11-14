@@ -56,8 +56,13 @@ void main() {
 
   test('category and gender', () {
     expectOnly(valid().copyWith(categoryId: ' '), ProductDraftValidator.fieldCategory, 'Choose a category.');
-    expectOnly(valid().copyWith(gender: 3), ProductDraftValidator.fieldGender, 'Choose Men or Women.');
-    expectOnly(valid().copyWith(gender: 0), ProductDraftValidator.fieldGender, 'Choose Men or Women.');
+    const message = 'Choose who the product is for: Men, Women, Unisex, Boys, Girls or Kids.';
+    expectOnly(valid().copyWith(gender: 0), ProductDraftValidator.fieldGender, message);
+    expectOnly(valid().copyWith(gender: 7), ProductDraftValidator.fieldGender, message);
+    // 1 Men, 2 Women, 3 Unisex, 4 Boys, 5 Girls, 6 Kids.
+    for (var gender = 1; gender <= 6; gender++) {
+      expect(errorsOf(valid().copyWith(gender: gender)), isEmpty, reason: 'gender $gender');
+    }
   });
 
   test('price', () {

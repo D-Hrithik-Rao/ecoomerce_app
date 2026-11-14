@@ -49,7 +49,7 @@ The exceptions: `PlatformAdmins` is tool-only; `Tenants/{tenantId}` is written b
   4. **Write an `AuditLog` entry** (`admin.activate`, allowed only in this batch).
 - Before the batch the store app checks the key (exists, unused, not expired, bound email), that the store is not locked and that the account is not a Super Admin; only then does it write the account's signup `Users` profile if it is missing, so a refused activation leaves no profile behind.
 - A bound key: the app sends the verification email, and commits the batch only after `user.reload()` and `getIdToken(true)` show `emailVerified == true` (the rules check the token's `email_verified`).
-- The shared fixture `test/fixtures/rules/admin_key_activation_batch.json` pins the exact batch; the Dart test and the rules emulator tests both use it. Likewise `test/fixtures/rules/store_writes.json` pins the store app's other client writes (signup, cart, favourites, COD order, products, order stages, account status, settings and integration saves with their audit entries, admin removal): `test/data/store_write_contract_test.dart` checks the Dart code writes exactly those documents and `firebase_tests/test/firestore.store.test.mjs` replays them against the rules.
+- The shared fixture `test/fixtures/rules/admin_key_activation_batch.json` pins the exact batch; the Dart test and the rules emulator tests both use it. Likewise `test/fixtures/rules/store_writes.json` pins the store app's other client writes (signup, cart, favourites, COD order, products, order stages, account status, settings and integration saves with their audit entries, the bulk upload's column matching `Settings/importMapping`, admin removal): `test/data/store_write_contract_test.dart` checks the Dart code writes exactly those documents and `firebase_tests/test/firestore.store.test.mjs` replays them against the rules.
 - 80-bit keys make guessing infeasible, so no rate limit is needed.
 
 **Removing an admin.** The Super Admin sets the user's `role` to `''` and `Admins/{uid}.status = 'removed'`. The rules allow the Super Admin to change only those fields, and only for a user who has an `Admins` doc. The change takes effect immediately.
@@ -73,7 +73,7 @@ The exceptions: `PlatformAdmins` is tool-only; `Tenants/{tenantId}` is written b
 
 **Shopper accounts.** Admins set `accountStatus` (`active`, `restricted`, `disabled`) through the rules, as the existing fallback already does. Disabling or deleting at the Auth level needs `FUNCTIONS_ENABLED`.
 
-**Audit.** Client-written, append-only `AuditLog` and `PlatformAuditLog` entries, validated by the rules (no update or delete). Super Admin entries for every Super Admin action. Admins write an entry only inside the batch of the change it records: key activation (`admin.activate`), store settings saves (`settings.store.update`) and integration saves (`integration.update`); a new admin action needs a rules change.
+**Audit.** Client-written, append-only `AuditLog` and `PlatformAuditLog` entries, validated by the rules (no update or delete). Super Admin entries for every Super Admin action. Admins write an entry only inside the batch of the change it records: key activation (`admin.activate`), store settings saves (`settings.store.update`) and integration saves (`integration.update`); a new admin action needs a rules change. Product saves, bulk imports and the bulk upload's `Settings/importMapping` write no entry.
 
 **Images.** Cloudinary only, in folder `businesses/{bid}/…`. `storage.rules` is updated but unused on Spark.
 
@@ -92,7 +92,7 @@ The exceptions: `PlatformAdmins` is tool-only; `Tenants/{tenantId}` is written b
 ## 0.1 Contracts enforced by the committed rules (Stage 2): client code MUST match these exactly
 
 **Stamps**
-- Business, Public/profile, Settings/store, Integrations, AmcPeriods, PlatformSettings/* and IntegrationCatalog writes need `updatedAt: serverTimestamp()` and `updatedBy: <own uid>`.
+- Business, Public/profile, Settings/store, Settings/importMapping, Integrations, AmcPeriods, PlatformSettings/* and IntegrationCatalog writes need `updatedAt: serverTimestamp()` and `updatedBy: <own uid>`.
 - New records need `createdAt` and `createdBy` the same way.
 
 **Order create: exactly 14 keys**
@@ -135,6 +135,15 @@ Key details:
 - `integration.update`, `target {type: 'integration', id: providerId}`, `details` within `{enabled ('true'|'false'), extraCharge, maxOrderValue}` as text, in the batch that writes `Integrations/{providerId}`.
 
 **Integrations:** `status` must equal `enabled ? 'on' : 'off'`.
+
+**Product gender (added 2026-11-14).** `Products.gender` is an int code: `1` Men, `2` Women (unchanged, existing data), `3` Unisex, `4` Boys, `5` Girls, `6` Kids (`lib/domain/product/product_gender.dart`); validProduct accepts exactly `[1..6]`. The shopper's own signup/profile `Users.gender` is a separate field and stays `1` or `2` (validGender).
+
+**Bulk upload column matching: `Settings/importMapping` (added 2026-11-14).** One document per business, written with `set()` by an admin after a column-matched (non-template) import, so the next file with the same headers imports in one tap:
+- exactly `{version: 1, headerRow (int ≥1), headers: text (the header cells joined with U+001F, ≤30300 chars), columns: {<field>: <column header, or "Column O" for an unnamed column>} (fields within sku, title, category, gender, price, discountedPrice, stock, sizes, colors, images, description, hidden; text ≤200 each), fixedValues: {<field>: text ≤200} (fields within category, gender (a code "1"-"6"), sizes, colors, hidden), groupBy (text ≤200), groupByColor (bool), trimLeadingZeros (bool), genderValues: {<file value, lower case>: 1-6} (≤200 entries), categoryValues: {<file value, lower case>: category id or "+new:<title>"} (≤500 entries, ≤50000 chars of keys and of values), updatedAt: serverTimestamp(), updatedBy: <own uid>}`. Flat texts and maps, because one rules request may evaluate at most 1000 expressions: the value maps are bounded in size and total length (join() also refuses map/list values) and gender codes are checked by value; the app ignores entries it can not use;
+- only `adminCanWrite(bid)` (so not while locked); `get` by admins of the business only (not public, not the Super Admin); no delete;
+- **no AuditLog entry** (it is not a fee or payment setting, and the admin audit contract has no action for it).
+
+**Bulk upload limits.** A file holds at most 20,000 data rows (5 MB); there is no product-count limit any more. Rows are written in sequential batches of 50 with progress, each batch's SKUs re-checked on the server first.
 
 **Receipts**
 - `receiptNo` = `AMC/{fy}/NNNN`, written in the same transaction that moves `PlatformCounters/receipt_{fy}.next` from N to N+1.
@@ -220,10 +229,11 @@ Notation:
 | `Businesses/{bid}` | `businessId, name, legalName, gstin, contact {name, email, phone}, address {line1, line2, city, state, stateCode, pin}, branding {logoUrl, primaryColor}, tenantId, appIds {android}, status ('active'\|'locked'), lockMode ('admin'\|'all'\|''), lockReason, amc {currentPeriodId, endDate (YYYY-MM-DD), paymentStatus ('unpaid'\|'partial'\|'paid'\|''), state ('ok'\|'expiring'\|'expired'\|'none'), windowDays? (0-366, see §0 AMC)}, createdAt, createdBy, updatedAt, updatedBy` | Fn | admins of bid, SA |
 | `Businesses/{bid}/Public/profile` | `name, logoUrl, primaryColor, status, lockMode, supportEmail, supportPhone` (Fn mirrors it from the business doc) | Fn | **public** (read at app startup, before sign-in) |
 | `Businesses/{bid}/Settings/store` | `shippingFee (≥0, default 99), freeShippingAbove (number ≥0 or null), contactEmail, contactPhone, updatedAt, updatedBy` | admins of bid (validated; stamped) | public |
+| `Businesses/{bid}/Settings/importMapping` | bulk upload column matching: `version, headerRow, headers, columns, fixedValues, groupBy, groupByColor, trimLeadingZeros, genderValues, categoryValues, updatedAt, updatedBy` (§0.1) | admins of bid (validated; stamped; not while locked; no audit entry) | admins of bid |
 | `Businesses/{bid}/Users/{uid}` | **Same fields and validators as today's `Users/{uid}`** (firstName, lastName, email, gender, age, image, userId, role, accountStatus, statusReason, updatedAt, updatedBy) | user (signup or own profile), admins (validated), Fn (`role`, `accountStatus: 'deleted'`) | user, admins of bid |
 | `…/Users/{uid}/Cart/{id}`, `…/Users/{uid}/Favorites/{id}` | Same as today | user | user |
 | `Businesses/{bid}/Admins/{uid}` | `uid, email, name, keyId, activatedAt, status ('active'\|'removed'), removedAt?, removedBy?` (registry; the authority is still the Users role) | Fn | admins of bid, SA |
-| `Businesses/{bid}/Products/{id}`, `/Categories/{id}`, `/Banners/{id}` | **Same documents and validators as today** | admins of bid (only while the business is not locked) | public |
+| `Businesses/{bid}/Products/{id}`, `/Categories/{id}`, `/Banners/{id}` | **Same documents and validators as today**, except product `gender` 1-6 (§0.1) | admins of bid (only while the business is not locked) | public |
 | `Businesses/{bid}/Orders/{orderId}` | Today's 5 client keys `products, createdDate, itemCount, totalPrice, shippingAddress` + **`userId`** (== auth uid), **`businessId`** (== bid), **`paymentMethod`** (`'cod'`), **`shippingFee`** (number ≥0), **`codCharge`** (number ≥0). The server stamps `code, status, orderStatus, createdAt` (userId is already present). `totalPrice` keeps its meaning (item subtotal); grand total = `totalPrice + shippingFee + codCharge` | shopper create (only while the store is open, account can order, and COD is enabled); admins update the stage as today | the owner (userId == uid), admins of bid |
 | `Businesses/{bid}/OrderAudits/{orderId}` | as today | Fn | admins of bid |
 | `Businesses/{bid}/AdminKeys/{keyId}` | `keyHash (sha256 hex of normalized key), last4, label, boundEmail ('' if none), status ('unused'\|'used'\|'revoked'), expiresAt, createdAt, createdBy, usedBy?, usedAt?, revokedAt?, revokedBy?` | Fn | SA |

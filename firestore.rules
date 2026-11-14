@@ -39,8 +39,9 @@ rules_version = '2';
 //
 //  WHO IS WHO
 //  - Visitor:     not signed in. Can browse a business's catalog, banners,
-//                 public profile and store settings, the platform branding
-//                 and the age ranges.
+//                 public profile and store settings (Settings/store; the
+//                 bulk upload's Settings/importMapping is admins only), the
+//                 platform branding and the age ranges.
 //  - Tenant:      every business has an Identity Platform tenant
 //                 (Businesses/{bid}.tenantId). A token's tenant is
 //                 request.auth.token.firebase.tenant, absent for project-pool
@@ -547,7 +548,10 @@ service cloud.firestore {
 
     // Product document = ProductModel.toMap() + updatedAt + updatedBy.
     // - productId must equal the document id.
-    // - gender and salesNumber are whole numbers (20, not 20.0).
+    // - gender and salesNumber are whole numbers (20, not 20.0); gender is who
+    //   the product is for: 1 Men, 2 Women (as always), 3 Unisex, 4 Boys,
+    //   5 Girls, 6 Kids. (The shopper's own profile gender, validGender, is
+    //   still 1 or 2.)
     // - price > 0; discountedPrice is 0 (no discount) or lower than price.
     // - createdDate is a Timestamp (the "New In" list compares it with a date).
     // - images may be empty (photos are optional; the app shows a placeholder).
@@ -570,7 +574,8 @@ service cloud.firestore {
         && d.productId == productId
         && d.title is string && d.title.size() >= 1 && d.title.size() <= 200
         && d.categoryId is string && d.categoryId.size() >= 1 && d.categoryId.size() <= 128
-        && d.gender is int && d.gender in [1, 2]                 // 1 = Men, 2 = Women
+        // 1 Men, 2 Women, 3 Unisex, 4 Boys, 5 Girls, 6 Kids (ProductGender)
+        && d.gender is int && d.gender in [1, 2, 3, 4, 5, 6]
         && d.price is number && d.price > 0 && d.price <= 10000000
         && d.discountedPrice is number && d.discountedPrice >= 0 && d.discountedPrice < d.price
         && d.salesNumber is int && d.salesNumber >= 0
@@ -749,6 +754,59 @@ service cloud.firestore {
         && (d.get('freeShippingAbove', null) == null || money(d.freeShippingAbove))
         && optText(d, 'contactEmail', 320)
         && optText(d, 'contactPhone', 32)
+        && stampedByAdmin(d);
+    }
+
+    // Settings/importMapping: the bulk upload's saved column matching for the
+    // business's ERP export (ProductImportMapping.toMap in the app), so the
+    // next file with the same layout imports in one tap. Written and read by
+    // the business's admins only (never public); no AuditLog entry (it is no
+    // fee or payment setting, and admins have no audit action for it).
+    //   {version: 1, headerRow, headers: text (the header cells joined with
+    //    U+001F), columns: {<field>: column}, fixedValues: {<field>: text},
+    //    groupBy, groupByColor, trimLeadingZeros,
+    //    genderValues: {<file value>: 1-6},
+    //    categoryValues: {<file value>: category id}, updatedAt, updatedBy}
+    // The value maps can not be checked entry by entry (and one request may
+    // evaluate at most 1000 expressions): their size and total length are
+    // bounded, gender codes are checked by value, join() refuses map and list
+    // values (not numbers), and the app ignores entries it can not use.
+    function validImportColumns(m) {
+      return m is map
+        && m.keys().hasOnly(['sku', 'title', 'category', 'gender', 'price', 'discountedPrice', 'stock',
+                             'sizes', 'colors', 'images', 'description', 'hidden'])
+        && optText(m, 'sku', 200) && optText(m, 'title', 200) && optText(m, 'category', 200)
+        && optText(m, 'gender', 200) && optText(m, 'price', 200) && optText(m, 'discountedPrice', 200)
+        && optText(m, 'stock', 200) && optText(m, 'sizes', 200) && optText(m, 'colors', 200)
+        && optText(m, 'images', 200) && optText(m, 'description', 200) && optText(m, 'hidden', 200);
+    }
+
+    function validImportFixedValues(m) {
+      return m is map
+        && m.keys().hasOnly(['category', 'gender', 'sizes', 'colors', 'hidden'])
+        && optText(m, 'category', 200) && optText(m, 'gender', 200) && optText(m, 'sizes', 200)
+        && optText(m, 'colors', 200) && optText(m, 'hidden', 200);
+    }
+
+    function validImportMapping() {
+      let d = request.resource.data;
+      let keys = ['version', 'headerRow', 'headers', 'columns', 'fixedValues', 'groupBy', 'groupByColor',
+                  'trimLeadingZeros', 'genderValues', 'categoryValues', 'updatedAt', 'updatedBy'];
+      return d.keys().hasAll(keys) && d.keys().hasOnly(keys)
+        && d.version == 1
+        && d.headerRow is int && d.headerRow >= 1 && d.headerRow <= 100000
+        && text(d.headers, 0, 30300)
+        && validImportColumns(d.columns)
+        && validImportFixedValues(d.fixedValues)
+        && text(d.groupBy, 0, 200)
+        && d.groupByColor is bool
+        && d.trimLeadingZeros is bool
+        && d.genderValues is map && d.genderValues.size() <= 200
+        && d.genderValues.keys().join('').size() <= 20000
+        && d.genderValues.values().hasOnly([1, 2, 3, 4, 5, 6])
+        && d.categoryValues is map && d.categoryValues.size() <= 500
+        && d.categoryValues.keys().join('').size() <= 50000
+        && d.categoryValues.values().join('').size() <= 50000
         && stampedByAdmin(d);
     }
 
@@ -1233,9 +1291,13 @@ service cloud.firestore {
 
       match /Settings/{settingsId} {
         allow read: if settingsId == 'store';
-        allow create, update: if settingsId == 'store'
-          && validStoreSettings()
-          && (adminCanWrite(bid) || isSuperAdmin());
+        allow get: if settingsId == 'importMapping' && isAdmin(bid);
+        allow create, update: if (settingsId == 'store'
+            && validStoreSettings()
+            && (adminCanWrite(bid) || isSuperAdmin()))
+          || (settingsId == 'importMapping'
+            && adminCanWrite(bid)
+            && validImportMapping());
         allow delete: if false;
       }
 

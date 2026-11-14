@@ -338,16 +338,16 @@ void main() {
       expect(planned.plan.notices, contains('Row 3 was skipped: it only has text in ignored columns.'));
     });
 
-    test('more than 500 rows is a file error, 500 rows are fine', () {
+    test('large files are planned: 10,000 rows are fine, more than 20,000 is a file error', () {
       Map<String, String> numbered(int i) => {...validRow, 'SKU': 'BF-$i', 'Title': 'Tee $i'};
-      var plan = planRows([for (var i = 0; i < 501; i++) numbered(i)]).plan;
-      expect(plan.fileErrors, ['The file has 501 products. Upload at most 500 products per file: split it into smaller files.']);
-      expect(plan.rows, isEmpty);
-
-      var planned = planRows([for (var i = 0; i < 500; i++) numbered(i)]);
+      var planned = planRows([for (var i = 0; i < 10000; i++) numbered(i)]);
       expect(planned.plan.fileErrors, isEmpty);
-      expect(planned.plan.createCount, 500);
-      expect(planned.ids.toSet(), hasLength(500));
+      expect(planned.plan.createCount, 10000);
+      expect(planned.ids.toSet(), hasLength(10000));
+
+      var plan = planRows([for (var i = 0; i <= ProductImportColumns.maxRows; i++) numbered(i)]).plan;
+      expect(plan.fileErrors, ['The file has 20001 products. Upload at most 20,000 products per file: split it into smaller files.']);
+      expect(plan.rows, isEmpty);
     });
   });
 
@@ -562,8 +562,24 @@ void main() {
       for (var value in ['Women', 'woman', 'FEMALE', 'f', 'W', 'Ladies', '2', "Women's"]) {
         expect(planOne({'Gender': value}).row.draft?.gender, 2, reason: value);
       }
-      expectInvalid(planOne({'Gender': 'Unisex'}).row, ProductImportField.gender,
-        'Gender "Unisex" is not valid. Enter Men or Women.');
+      var others = {
+        3: ['Unisex', 'UNISEX', 'both', '3'],
+        4: ['Boys', 'boy', '4'],
+        5: ['Girls', 'GIRL', '5'],
+        6: ['Kids', 'children', 'Baby', 'infant', '6'],
+      };
+      others.forEach((code, values) {
+        for (var value in values) {
+          expect(planOne({'Gender': value}).row.draft?.gender, code, reason: value);
+        }
+      });
+      for (var value in ['Gents', 'MENS']) {
+        expect(planOne({'Gender': value}).row.draft?.gender, 1, reason: value);
+      }
+      expectInvalid(planOne({'Gender': 'Uniform'}).row, ProductImportField.gender,
+        'Gender "Uniform" is not valid. Enter Men, Women, Unisex, Boys, Girls or Kids.');
+      expectInvalid(planOne({'Gender': '7'}).row, ProductImportField.gender,
+        'Gender "7" is not valid. Enter Men, Women, Unisex, Boys, Girls or Kids.');
     });
 
     test('prices with the rupee sign, Rs, INR, /- and thousands separators', () {

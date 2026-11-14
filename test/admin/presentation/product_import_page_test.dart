@@ -302,8 +302,9 @@ void main() {
       await tapText(tester, 'Choose file');
 
       expect(find.textContaining('This file cannot be imported yet'), findsOneWidget);
-      expect(find.textContaining('• The "Colors" column is missing.'), findsOneWidget);
-      expect(find.textContaining('• The columns "Price" and "MRP" both mean Price.'), findsOneWidget);
+      expect(find.textContaining('The columns "Price" and "MRP" both mean Price.'), findsOneWidget);
+      // A template file goes to the preview, not to "Match your columns".
+      expect(find.text('Match your columns'), findsNothing);
       // Nothing would be created, so products without an SKU do not matter.
       expect(find.textContaining('no SKU yet'), findsNothing);
       expect(find.byType(SwitchListTile), findsNothing);

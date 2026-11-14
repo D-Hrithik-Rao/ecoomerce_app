@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:babli_fashion/core/configs/theme/theme_extensions.dart';
 import 'package:babli_fashion/domain/admin/bulk/product_import.dart';
 import 'package:babli_fashion/domain/admin/product_draft_validator.dart';
+import 'package:babli_fashion/presentation/admin/helpers/admin_format.dart';
 import 'package:babli_fashion/presentation/admin/widgets/admin_states.dart';
 import 'package:flutter/material.dart';
 
@@ -25,6 +26,9 @@ class ImportPreviewView extends StatelessWidget {
   final VoidCallback onChooseAnotherFile;
   final ValueChanged<ProductImportRow> onOpenRow;
 
+  /// Back to "Match your columns" (column-matched files only).
+  final VoidCallback ? onEditMapping;
+
   const ImportPreviewView({
     required this.state,
     required this.filter,
@@ -32,6 +36,7 @@ class ImportPreviewView extends StatelessWidget {
     required this.onUpdateExistingChanged,
     required this.onChooseAnotherFile,
     required this.onOpenRow,
+    this.onEditMapping,
     super.key
   });
 
@@ -61,6 +66,21 @@ class ImportPreviewView extends StatelessWidget {
         // The file errors banner below has its own button.
         onChooseAnotherFile: fileErrors.isEmpty ? onChooseAnotherFile : null,
       ),
+      if (plan.isMapped) ...[
+        const SizedBox(height: 12),
+        AdminNotice(
+          icon: Icons.view_column_outlined,
+          title: state.usedSavedMapping ? 'Columns matched as last time' : 'Columns matched',
+          message: _mappingSummary(plan),
+          action: onEditMapping == null
+            ? null
+            : TextButton.icon(
+                onPressed: onEditMapping,
+                icon: const Icon(Icons.tune_rounded, size: 18),
+                label: const Text('Change column matching'),
+              ),
+        ),
+      ],
       if (fileErrors.isNotEmpty) ...[
         const SizedBox(height: 12),
         AdminNotice(
@@ -123,7 +143,7 @@ class ImportPreviewView extends StatelessWidget {
           spacing: 8,
           runSpacing: 8,
           children: [
-            for (var option in ImportRowFilter.values)
+            for (var option in ImportRowFilter.offeredFor(plan))
               ChoiceChip(
                 label: Text('${option.label} (${option.count(plan)})'),
                 selected: filter == option,
@@ -181,6 +201,28 @@ class ImportPreviewView extends StatelessWidget {
         );
       },
     );
+  }
+
+  /// "5619 rows → 1179 products. 647 have prices that vary by size: the lowest
+  /// is used (filter "Price varies"). 12 new categories are created when you
+  /// import."
+  static String _mappingSummary(ProductImportPlan plan) {
+    var parts = <String>[
+      '${AdminFormat.plural(plan.sourceRowCount ?? plan.rows.length, 'row')} → '
+        '${AdminFormat.plural(plan.rows.length, 'product')}.',
+    ];
+    var varies = plan.priceVariesCount;
+    if (varies > 0) {
+      parts.add('${varies == 1 ? '1 has a price' : '$varies have prices'} that vary by size: the lowest is used '
+        '(see "Price varies").');
+    }
+    var categories = plan.newCategories.length;
+    if (categories > 0) {
+      parts.add('${AdminFormat.plural(categories, 'new category', 'new categories')} '
+        '(${plan.newCategories.take(5).map((c) => c.title).join(', ')}${categories > 5 ? ', …' : ''}) '
+        '${categories == 1 ? 'is' : 'are'} created when you import.');
+    }
+    return parts.join(' ');
   }
 
   static String _bullets(List<String> lines) {

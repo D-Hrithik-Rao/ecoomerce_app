@@ -46,8 +46,9 @@ class ImportStartView extends StatelessWidget {
         var choose = _StepCard(
           number: 2,
           title: 'Fill it in and choose the file',
-          message: 'Add one product per row, up to ${ProductImportColumns.maxRows} rows. Save it as Excel '
-            '(.xlsx) or CSV (.csv), at most $maxMegabytes MB.',
+          message: 'Add one product per row, up to ${ProductImportColumns.maxRowsLabel} rows. Save it as Excel '
+            '(.xlsx) or CSV (.csv), at most $maxMegabytes MB. An export from your billing or ERP software works '
+            'too: you match its columns once.',
           action: _button(
             stretch: stretchButtons,
             filled: true,

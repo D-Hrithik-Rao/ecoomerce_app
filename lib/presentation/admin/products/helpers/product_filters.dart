@@ -1,6 +1,7 @@
 import 'package:babli_fashion/core/constants/admin_config.dart';
 import 'package:babli_fashion/domain/admin/product_draft_validator.dart';
 import 'package:babli_fashion/domain/product/entities/product.dart';
+import 'package:babli_fashion/domain/product/product_gender.dart';
 
 /// Stock situation of a product, derived from its tracked `stock`.
 enum StockLevel {
@@ -178,16 +179,8 @@ List<ProductEntity> sortByStock(Iterable<ProductEntity> products) {
   return sorted;
 }
 
-String genderLabel(int gender) {
-  switch (gender) {
-    case 1:
-      return 'Men';
-    case 2:
-      return 'Women';
-    default:
-      return 'No gender';
-  }
-}
+/// "Men", "Women", "Unisex", "Boys", "Girls" or "Kids" ([ProductGender]).
+String genderLabel(int gender) => ProductGender.label(gender);
 
 /// Whether the store shows the discounted price (with the original price
 /// struck through). Mirrors the customer product card.

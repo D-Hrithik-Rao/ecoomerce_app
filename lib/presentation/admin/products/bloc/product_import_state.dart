@@ -1,4 +1,5 @@
 import 'package:babli_fashion/domain/admin/bulk/product_import.dart';
+import 'package:babli_fashion/domain/admin/bulk/product_import_mapping.dart';
 
 abstract class ProductImportState {}
 
@@ -33,6 +34,61 @@ class ProductImportReading extends ProductImportState {
   });
 }
 
+/// The file is not the template (e.g. an ERP export): the admin matches its
+/// columns to the product fields ("Match your columns"). Nothing is saved
+/// yet.
+class ProductImportMappingStep extends ProductImportState {
+  final String fileName;
+
+  /// The file read with the chosen header row.
+  final SpreadsheetTable table;
+
+  /// Store categories and products (categories for the value matches).
+  final ProductImportContext storeData;
+  final ProductImportMapping mapping;
+
+  /// What must be chosen before the preview ([ProductImportMapper.problems]).
+  final List<String> problems;
+
+  /// Products the file makes with [mapping] (after grouping).
+  final int productCount;
+
+  /// The mapping started from the business's saved one.
+  final bool fromSaved;
+
+  /// Why the saved mapping could not be loaded, or null.
+  final String ? savedMappingError;
+
+  /// The preview is being made.
+  final bool planning;
+
+  ProductImportMappingStep({
+    required this.fileName,
+    required this.table,
+    required this.storeData,
+    required this.mapping,
+    required this.problems,
+    required this.productCount,
+    this.fromSaved = false,
+    this.savedMappingError,
+    this.planning = false,
+  });
+
+  bool get canContinue => problems.isEmpty && !planning;
+
+  ProductImportMappingStep copyWith({bool ? planning}) => ProductImportMappingStep(
+    fileName: fileName,
+    table: table,
+    storeData: storeData,
+    mapping: mapping,
+    problems: problems,
+    productCount: productCount,
+    fromSaved: fromSaved,
+    savedMappingError: savedMappingError,
+    planning: planning ?? this.planning,
+  );
+}
+
 /// What importing the file will do, row by row. Nothing is saved yet.
 class ProductImportPreview extends ProductImportState {
   final String fileName;
@@ -45,11 +101,21 @@ class ProductImportPreview extends ProductImportState {
   final ProductImportContext storeData;
   final ProductImportPlan plan;
 
+  /// The column matching of a file that is not the template; null for the
+  /// template.
+  final ProductImportMapping ? mapping;
+
+  /// [mapping] is the business's saved one, used without asking because the
+  /// file has the same layout.
+  final bool usedSavedMapping;
+
   ProductImportPreview({
     required this.fileName,
     required this.table,
     required this.storeData,
     required this.plan,
+    this.mapping,
+    this.usedSavedMapping = false,
   });
 
   ProductImportPreview copyWith({ProductImportPlan ? plan}) {
@@ -58,6 +124,8 @@ class ProductImportPreview extends ProductImportState {
       table: table,
       storeData: storeData,
       plan: plan ?? this.plan,
+      mapping: mapping,
+      usedSavedMapping: usedSavedMapping,
     );
   }
 }
@@ -85,9 +153,14 @@ class ProductImportFinished extends ProductImportState {
   final ProductImportPlan plan;
   final ProductImportResult result;
 
+  /// Column-matched files: null when the matching was saved for the next
+  /// file, otherwise why it was not. Always null for the template.
+  final String ? mappingSaveError;
+
   ProductImportFinished({
     required this.plan,
     required this.result,
+    this.mappingSaveError,
   });
 }
 
