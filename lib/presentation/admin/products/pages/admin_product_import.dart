@@ -112,10 +112,15 @@ class _ProductImportViewState extends State<_ProductImportView> {
         '${AdminFormat.plural(updates, 'existing product')} will be updated',
     ];
     var buffer = StringBuffer('${parts.join(' and ')}.');
-    var newCategories = plan.newCategories.length;
+    var newSubcategories = plan.newCategories.where((category) => category.isSubcategory).length;
+    var newCategories = plan.newCategories.length - newSubcategories;
     if (newCategories > 0) {
       buffer.write(' ${AdminFormat.plural(newCategories, 'new category', 'new categories')} '
         '${newCategories == 1 ? 'is' : 'are'} created first.');
+    }
+    if (newSubcategories > 0) {
+      buffer.write(' ${AdminFormat.plural(newSubcategories, 'new subcategory', 'new subcategories')} '
+        '${newSubcategories == 1 ? 'is' : 'are'} created first.');
     }
     if (duplicates > 0) {
       buffer.write(duplicates == 1

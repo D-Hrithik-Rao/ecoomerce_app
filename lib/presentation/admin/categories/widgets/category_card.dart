@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 
 enum CategoryMenuAction {
   edit,
+  addSubcategory,
   delete
 }
 
@@ -24,6 +25,12 @@ class CategoryCard extends StatelessWidget {
   final VoidCallback onTap;
   final ValueChanged<CategoryMenuAction> onAction;
 
+  /// Title of the parent category for a subcategory, else null.
+  final String ? parentTitle;
+
+  /// Subcategories of a top-level category.
+  final int subcategoryCount;
+
   const CategoryCard({
     required this.category,
     required this.productCount,
@@ -31,6 +38,8 @@ class CategoryCard extends StatelessWidget {
     required this.busy,
     required this.onTap,
     required this.onAction,
+    this.parentTitle,
+    this.subcategoryCount = 0,
     super.key
   });
 
@@ -86,8 +95,27 @@ class CategoryCard extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 2),
+                    if (parentTitle != null) ...[
+                      Row(
+                        children: [
+                          Icon(Icons.subdirectory_arrow_right_rounded, size: 14, color: palette.primary),
+                          const SizedBox(width: 4),
+                          Flexible(
+                            child: Text(
+                              'Subcategory of ${parentTitle!.trim().isEmpty ? 'a category' : parentTitle!.trim()}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(color: palette.primary, fontSize: 12, fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 2),
+                    ],
                     Text(
-                      'ID: ${category.categoryId}',
+                      subcategoryCount > 0
+                        ? 'ID: ${category.categoryId} · ${AdminFormat.plural(subcategoryCount, 'subcategory', 'subcategories')}'
+                        : 'ID: ${category.categoryId}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(color: palette.textMuted, fontSize: 12),
@@ -116,6 +144,15 @@ class CategoryCard extends StatelessWidget {
                         contentPadding: EdgeInsets.zero,
                       ),
                     ),
+                    if (parentTitle == null)
+                      const PopupMenuItem(
+                        value: CategoryMenuAction.addSubcategory,
+                        child: ListTile(
+                          leading: Icon(Icons.add_rounded),
+                          title: Text('Add subcategory'),
+                          contentPadding: EdgeInsets.zero,
+                        ),
+                      ),
                     PopupMenuItem(
                       value: CategoryMenuAction.delete,
                       child: ListTile(

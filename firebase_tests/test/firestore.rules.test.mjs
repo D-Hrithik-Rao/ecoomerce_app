@@ -1087,6 +1087,11 @@ describe('firestore.rules (Babli store, business paths)', function () {
       await allowed(setDoc(productRef(db.admin, 'nophoto'), { ...productMap('nophoto'), images: [], ...stamp() }));
     });
 
+    it('allows a product with a subcategory, and none ("")', async function () {
+      await allowed(setDoc(productRef(db.admin, 'subp'), { ...productMap('subp'), subcategoryId: 'polo', ...stamp() }));
+      await allowed(updateDoc(productRef(db.admin, 'subp'), { subcategoryId: '', ...stamp() }));
+    });
+
     for (const [name, overrides] of [
       ['salesNumber 20.5 (not a whole number)', { salesNumber: 20.5 }],
       ["gender '1' (string)", { gender: '1' }],
@@ -1116,6 +1121,8 @@ describe('firestore.rules (Babli store, business paths)', function () {
       ["archived 'yes'", { archived: 'yes' }],
       ['a description longer than 5000 characters', { description: 'x'.repeat(5001) }],
       ['an empty title', { title: '' }],
+      ['subcategoryId 5 (not text)', { subcategoryId: 5 }],
+      ['a subcategoryId equal to its categoryId', { categoryId: 'men', subcategoryId: 'men' }],
     ]) {
       it(`denies a product with ${name}`, async function () {
         await denied(setDoc(productRef(db.admin, 'badp'), { ...productMap('badp'), ...overrides, ...stamp() }));
@@ -1235,6 +1242,19 @@ describe('firestore.rules (Babli store, business paths)', function () {
 
     it('denies an extra field', async function () {
       await denied(setDoc(categoryRef(db.admin, 'kids'), { ...category('kids'), sortOrder: 1, ...stamp() }));
+    });
+
+    it('allows a subcategory (parentId) and a top-level category with parentId ""', async function () {
+      await allowed(setDoc(categoryRef(db.admin, 'polo'), { ...category('polo'), parentId: 'men', ...stamp() }));
+      await allowed(setDoc(categoryRef(db.admin, 'kids'), { ...category('kids'), parentId: '', ...stamp() }));
+      await allowed(updateDoc(categoryRef(db.admin, 'women'), { parentId: 'men', ...stamp() }));
+      await allowed(updateDoc(categoryRef(db.admin, 'women'), { parentId: '', ...stamp() }));
+    });
+
+    it('denies a category that is its own parent, or a parentId that is not text', async function () {
+      await denied(setDoc(categoryRef(db.admin, 'kids'), { ...category('kids'), parentId: 'kids', ...stamp() }));
+      await denied(setDoc(categoryRef(db.admin, 'kids'), { ...category('kids'), parentId: 5, ...stamp() }));
+      await denied(setDoc(categoryRef(db.admin, 'kids'), { ...category('kids'), parentId: 'x'.repeat(129), ...stamp() }));
     });
 
     it('denies shoppers, visitors and claim-only users writing Categories', async function () {

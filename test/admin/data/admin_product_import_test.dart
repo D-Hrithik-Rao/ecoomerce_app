@@ -111,7 +111,7 @@ void main() {
     expect(raw.keys.toSet(), {
       'productId', 'title', 'categoryId', 'gender', 'price', 'discountedPrice', 'salesNumber',
       'createdDate', 'images', 'sizes', 'colors', 'stock', 'archived', 'description', 'sku',
-      'updatedAt', 'updatedBy',
+      'subcategoryId', 'updatedAt', 'updatedBy',
     });
     expect(raw['sku'], 'BFA1');
     expect(raw['salesNumber'], 0);

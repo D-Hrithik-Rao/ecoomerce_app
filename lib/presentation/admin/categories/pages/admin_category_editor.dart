@@ -20,21 +20,28 @@ import '../bloc/category_editor_state.dart';
 class AdminCategoryEditorPage extends StatelessWidget {
   final CategoryEntity ? category;
 
-  const AdminCategoryEditorPage({this.category, super.key});
+  /// The store's categories, to choose a parent from.
+  final List<CategoryEntity> categories;
+
+  /// Parent of a new category ("Add subcategory"); '' for a top-level one.
+  final String parentId;
+
+  const AdminCategoryEditorPage({this.category, this.categories = const [], this.parentId = '', super.key});
 
   @override
   Widget build(BuildContext context) {
     return BlocProvider(
-      create: (context) => CategoryEditorCubit(category: category),
-      child: _CategoryEditorView(category: category),
+      create: (context) => CategoryEditorCubit(category: category, parentId: parentId),
+      child: _CategoryEditorView(category: category, categories: categories),
     );
   }
 }
 
 class _CategoryEditorView extends StatefulWidget {
   final CategoryEntity ? category;
+  final List<CategoryEntity> categories;
 
-  const _CategoryEditorView({required this.category});
+  const _CategoryEditorView({required this.category, required this.categories});
 
   @override
   State<_CategoryEditorView> createState() => _CategoryEditorViewState();
@@ -154,6 +161,54 @@ class _CategoryEditorViewState extends State<_CategoryEditorView> {
     );
   }
 
+  /// Top-level category, or subcategory of one (one level only).
+  Widget _parentSection(CategoryEditorState state) {
+    var palette = context.palette;
+    var selfId = widget.category?.categoryId;
+    var hasChildren = selfId != null && CategoryTree.childrenOf(selfId, widget.categories).isNotEmpty;
+    var parents = [
+      for (var category in CategoryTree.topLevel(widget.categories))
+        if (category.categoryId != selfId) category,
+    ];
+    var value = state.parentId;
+    var items = <DropdownMenuItem<String>>[
+      const DropdownMenuItem(value: '', child: Text('None (top-level category)')),
+      for (var category in parents)
+        DropdownMenuItem(
+          value: category.categoryId,
+          child: Text(category.title.trim().isEmpty ? category.categoryId : category.title.trim(),
+            overflow: TextOverflow.ellipsis),
+        ),
+    ];
+    if (!items.any((item) => item.value == value)) {
+      items.add(DropdownMenuItem(value: value, child: Text(value, overflow: TextOverflow.ellipsis)));
+    }
+    return AdminSection(
+      title: 'Parent category (optional)',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          DropdownButtonFormField<String>(
+            initialValue: value,
+            isExpanded: true,
+            items: items,
+            decoration: const InputDecoration(labelText: 'Subcategory of'),
+            style: TextStyle(color: palette.textPrimary, fontSize: 15),
+            onChanged: hasChildren || state.saving ? null : (id) => _cubit.setParent(id ?? ''),
+          ),
+          const SizedBox(height: 4),
+          AdminHint(
+            hasChildren
+              ? 'This category has subcategories, so it stays a top-level category.'
+              : 'Choose a category to make this one its subcategory, e.g. Uniform › Somaiya. '
+                'Products already in it move with it.',
+            icon: Icons.info_outline_rounded,
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _form(CategoryEditorState state) {
     var palette = context.palette;
     var category = widget.category;
@@ -195,6 +250,8 @@ class _CategoryEditorViewState extends State<_CategoryEditorView> {
                   ],
                 ),
               ),
+              const SizedBox(height: 16),
+              _parentSection(state),
               const SizedBox(height: 16),
               AdminSection(
                 title: 'Image (optional)',

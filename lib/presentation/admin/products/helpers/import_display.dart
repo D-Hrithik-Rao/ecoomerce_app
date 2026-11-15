@@ -133,6 +133,8 @@ String importFieldValue(ProductImportField field, ProductDraft draft, List<Categ
       return draft.title.trim().isEmpty ? 'None' : draft.title.trim();
     case ProductImportField.category:
       return importCategoryTitle(draft.categoryId, categories);
+    case ProductImportField.subcategory:
+      return draft.subcategoryId.trim().isEmpty ? 'None' : importCategoryTitle(draft.subcategoryId, categories);
     case ProductImportField.gender:
       return genderLabel(draft.gender);
     case ProductImportField.price:
@@ -160,6 +162,7 @@ String importFieldValue(ProductImportField field, ProductDraft draft, List<Categ
 String importCategoryTitle(String categoryId, List<CategoryEntity> categories) {
   if (categoryId.trim().isEmpty) return 'No category';
   if (ProductImportCategories.isNew(categoryId)) return '${ProductImportCategories.newTitle(categoryId)} (new)';
+  if (ProductImportCategories.isNewSub(categoryId)) return '${ProductImportCategories.newSubTitle(categoryId)} (new)';
   for (var category in categories) {
     if (category.categoryId == categoryId) return category.title;
   }

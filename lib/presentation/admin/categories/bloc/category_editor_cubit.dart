@@ -15,14 +15,21 @@ class CategoryEditorCubit extends Cubit<CategoryEditorState> {
   /// The category being edited; null when creating one.
   final CategoryEntity ? category;
 
-  CategoryEditorCubit({this.category}) : super(CategoryEditorState(
+  CategoryEditorCubit({this.category, String parentId = ''}) : super(CategoryEditorState(
     title: category?.title ?? '',
     image: category?.image ?? '',
+    parentId: category?.parentId.trim() ?? parentId,
   ));
 
   void setTitle(String value) {
     if (state.saving) return;
     emit(state.copyWith(title: value, dirty: true));
+  }
+
+  /// '' makes it a top-level category.
+  void setParent(String parentId) {
+    if (state.saving || parentId == state.parentId) return;
+    emit(state.copyWith(parentId: parentId, dirty: true));
   }
 
   /// Returns an error message when [url] is not a usable image URL.
@@ -77,6 +84,7 @@ class CategoryEditorCubit extends Cubit<CategoryEditorState> {
           categoryId: category?.categoryId,
           title: state.title.trim(),
           image: state.image.trim(),
+          parentId: state.parentId,
         ),
       );
     } catch (e) {

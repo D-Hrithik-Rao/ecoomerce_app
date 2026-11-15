@@ -56,23 +56,64 @@ class ProductImportCategories {
   /// The title of a [newId].
   static String newTitle(String categoryId) => categoryId.substring(newPrefix.length);
 
-  /// The category [categoryId] names in [categories]: an existing one, or a
-  /// new one (provisional, see [newId]), whose title may match an existing
-  /// category by now. Null for an id that is not there (e.g. deleted).
+  /// The top-level category [categoryId] names in [categories]: an existing
+  /// one, or a new one (provisional, see [newId]), whose title may match an
+  /// existing category by now. Null for an id that is not there (e.g.
+  /// deleted) or that is a subcategory now.
   static CategoryEntity ? resolve(String categoryId, List<CategoryEntity> categories) {
+    var topLevel = CategoryTree.topLevel(categories);
     if (isNew(categoryId)) {
       var title = newTitle(categoryId);
       if (title.trim().isEmpty) return null;
       var key = ProductImportValues.looseKey(title);
-      for (var category in categories) {
+      for (var category in topLevel) {
         if (ProductImportValues.looseKey(category.title) == key) return category;
       }
       return CategoryEntity(categoryId: categoryId, title: title, image: '');
     }
-    for (var category in categories) {
+    for (var category in topLevel) {
       if (category.categoryId == categoryId) return category;
     }
     return null;
+  }
+
+  static const newSubPrefix = '+newsub:';
+  static const _subSeparator = '\u001F';
+
+  /// Provisional id of a subcategory the import will create with [title]
+  /// under [parentId] (an existing category or a [newId]).
+  static String newSubId(String parentId, String title) =>
+    '$newSubPrefix$parentId$_subSeparator${ProductImportValues.collapseSpaces(title)}';
+
+  static bool isNewSub(String categoryId) => categoryId.startsWith(newSubPrefix);
+
+  /// The parent id of a [newSubId].
+  static String newSubParent(String categoryId) {
+    var rest = categoryId.substring(newSubPrefix.length);
+    var cut = rest.lastIndexOf(_subSeparator);
+    return cut < 0 ? '' : rest.substring(0, cut);
+  }
+
+  /// The title of a [newSubId].
+  static String newSubTitle(String categoryId) {
+    var rest = categoryId.substring(newSubPrefix.length);
+    return rest.substring(rest.lastIndexOf(_subSeparator) + 1);
+  }
+
+  /// The subcategory of [parentId] for the file value [value]: an existing
+  /// one with that title or id (case and spaces ignored), else a new one
+  /// (provisional, see [newSubId]). Empty for an empty value or parent.
+  static CategoryEntity ? subcategoryFor(String value, String parentId, List<CategoryEntity> categories) {
+    var title = ProductImportValues.titleCase(value);
+    if (title.isEmpty || parentId.trim().isEmpty) return null;
+    var key = ProductImportValues.looseKey(value);
+    for (var category in CategoryTree.childrenOf(parentId, categories)) {
+      if (ProductImportValues.looseKey(category.title) == key ||
+          ProductImportValues.looseKey(category.categoryId) == key) {
+        return category;
+      }
+    }
+    return CategoryEntity(categoryId: newSubId(parentId, title), title: title, image: '', parentId: parentId);
   }
 }
 

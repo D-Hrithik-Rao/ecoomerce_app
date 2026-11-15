@@ -322,7 +322,7 @@ void main() {
         headers: [for (var column in ProductImportColumns.all) column.header],
         rows: const [
           // No price, and a Google Drive page instead of an image.
-          SpreadsheetRow(rowNumber: 2, cells: ['BF-SCARF-020', 'Silk Scarf', 'Women', 'Women', '', '', '',
+          SpreadsheetRow(rowNumber: 2, cells: ['BF-SCARF-020', 'Silk Scarf', 'Women', '', 'Women', '', '', '',
             'One size', 'Red', 'https://drive.google.com/file/d/1AbCdEf/view', '', '']),
         ],
       ));

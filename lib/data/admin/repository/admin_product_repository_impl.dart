@@ -32,6 +32,9 @@ class AdminProductRepositoryImpl extends AdminProductRepository {
   static const _categoryMissing = 'This category no longer exists. Refresh and try again.';
   static const _maxSlugAttempts = 50;
 
+  /// Products updated per batch when a category's parent changes.
+  static const _moveBatchSize = 400;
+
   /// For reads that must not answer from this device's offline copy of the
   /// database, which can miss products saved elsewhere: the SKU checks and
   /// the bulk upload's view of the catalog. Offline they fail with
@@ -175,19 +178,49 @@ class AdminProductRepositoryImpl extends AdminProductRepository {
   Future<Either<String, CategoryEntity>> saveCategory(CategoryDraft draft) async {
     var title = draft.title.trim();
     var image = draft.image.trim();
+    var parentId = draft.parentId.trim();
     if (title.isEmpty) return const Left('Enter a category name.');
     var categoryId = draft.categoryId;
     if (!draft.isNew && !AdminIds.isValid(categoryId)) return const Left(_categoryMissing);
+    if (parentId.isNotEmpty && (!AdminIds.isValid(parentId) || parentId == categoryId)) {
+      return const Left('Choose another parent category.');
+    }
 
     return guardAdmin(() async {
       var stamp = _firebase.adminStamp();
+      if (parentId.isNotEmpty) {
+        // One level only: the parent is a top-level category.
+        var parent = await _firebase.categories.doc(parentId).get();
+        if (!parent.exists) {
+          throw const AdminDataException('The parent category no longer exists. Refresh and choose another one.');
+        }
+        var parentsParent = parent.data()?['parentId'];
+        if (parentsParent is String && parentsParent.trim().isNotEmpty) {
+          throw const AdminDataException('A subcategory cannot have subcategories. Choose a top-level category '
+            'as the parent.');
+        }
+      }
       if (categoryId != null) {
-        await _firebase.categories.doc(categoryId).update({
+        var ref = _firebase.categories.doc(categoryId);
+        var current = await ref.get();
+        if (!current.exists) throw const AdminDataException(_categoryMissing);
+        var oldParent = current.data()?['parentId'];
+        var parentChanged = (oldParent is String ? oldParent.trim() : '') != parentId;
+        if (parentChanged && parentId.isNotEmpty) {
+          var children = await _firebase.categories.where('parentId', isEqualTo: categoryId).limit(1).get();
+          if (children.docs.isNotEmpty) {
+            throw const AdminDataException('This category has subcategories, so it cannot become a subcategory. '
+              'Move or delete its subcategories first.');
+          }
+        }
+        await ref.update({
           'title': title,
           'image': image,
+          'parentId': parentId,
           ...stamp,
         });
-        return CategoryEntity(categoryId: categoryId, title: title, image: image);
+        if (parentChanged) await _moveProducts(categoryId, parentId, stamp);
+        return CategoryEntity(categoryId: categoryId, title: title, image: image, parentId: parentId);
       }
 
       // New category: id from the title, made unique with -2, -3, ... The
@@ -204,13 +237,46 @@ class AdminProductRepositoryImpl extends AdminProductRepository {
             'categoryId': id,
             'title': title,
             'image': image,
+            'parentId': parentId,
             ...stamp,
           });
-          return CategoryEntity(categoryId: id, title: title, image: image);
+          return CategoryEntity(categoryId: id, title: title, image: image, parentId: parentId);
         }
         throw const AdminDataException('Too many categories use this name. Choose a different name.');
       });
     });
+  }
+
+  /// Keeps the products of [categoryId] in the store's lists after its
+  /// parent changed: as a subcategory of [parentId] its products are filed
+  /// under the parent (categoryId) with it as their subcategory; back at the
+  /// top level, products filed under it as a subcategory move to it.
+  Future<void> _moveProducts(String categoryId, String parentId, Map<String, dynamic> stamp) async {
+    var moves = <DocumentReference<Map<String, dynamic>>, Map<String, dynamic>>{};
+    var asSubcategory = await _firebase.products.where('subcategoryId', isEqualTo: categoryId).get();
+    if (parentId.isEmpty) {
+      for (var doc in asSubcategory.docs) {
+        moves[doc.reference] = {'categoryId': categoryId, 'subcategoryId': ''};
+      }
+    } else {
+      var direct = await _firebase.products.where('categoryId', isEqualTo: categoryId).get();
+      for (var doc in [...direct.docs, ...asSubcategory.docs]) {
+        moves[doc.reference] = {'categoryId': parentId, 'subcategoryId': categoryId};
+      }
+    }
+    var refs = moves.keys.toList();
+    for (var start = 0; start < refs.length; start += _moveBatchSize) {
+      var batch = _firebase.firestore.batch();
+      for (var ref in refs.skip(start).take(_moveBatchSize)) {
+        batch.update(ref, {...moves[ref]!, ...stamp});
+      }
+      try {
+        await batch.commit();
+      } on FirebaseException catch (error) {
+        throw AdminDataException('The category was saved, but only $start of ${refs.length} of its products '
+          'were moved (${error.message ?? error.code}). Save the category again to move the rest.');
+      }
+    }
   }
 
   @override
@@ -224,6 +290,19 @@ class AdminProductRepositoryImpl extends AdminProductRepository {
         .get();
       if (inUse.docs.isNotEmpty) {
         throw const AdminDataException('This category still has products. Move or delete them first.');
+      }
+      var inSubcategory = await _firebase.products
+        .where('subcategoryId', isEqualTo: category.categoryId)
+        .limit(1)
+        .get();
+      if (inSubcategory.docs.isNotEmpty) {
+        throw const AdminDataException('This subcategory still has products. Move them to another subcategory '
+          'or remove their subcategory first.');
+      }
+      var children = await _firebase.categories.where('parentId', isEqualTo: category.categoryId).limit(1).get();
+      if (children.docs.isNotEmpty) {
+        throw const AdminDataException('This category has subcategories. Delete them or move them to another '
+          'category first.');
       }
 
       var ref = _firebase.categories.doc(category.categoryId);
@@ -447,6 +526,7 @@ class AdminProductRepositoryImpl extends AdminProductRepository {
     ProductImportField.sku: 'sku',
     ProductImportField.title: 'title',
     ProductImportField.category: 'categoryId',
+    ProductImportField.subcategory: 'subcategoryId',
     ProductImportField.gender: 'gender',
     ProductImportField.price: 'price',
     ProductImportField.discountedPrice: 'discountedPrice',

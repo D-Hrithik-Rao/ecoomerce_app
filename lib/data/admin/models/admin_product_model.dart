@@ -60,6 +60,7 @@ class AdminProductModel {
       archived: draft.archived,
       description: draft.description.trim(),
       sku: ProductDraftValidator.normalizeSku(draft.sku),
+      subcategoryId: draft.subcategoryId.trim(),
     );
   }
 
@@ -87,6 +88,7 @@ class AdminProductModel {
       archived: archived ?? product.archived,
       description: product.description,
       sku: product.sku,
+      subcategoryId: product.subcategoryId,
     );
   }
 

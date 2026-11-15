@@ -72,8 +72,10 @@ void main() {
     expect(preview.plan.isMapped, isTrue);
     expect(preview.plan.rows, hasLength(8));
     expect(preview.plan.invalidCount, 0);
+    // LEVEL3 (after the category's LEVEL2) is suggested as the subcategory.
     expect(preview.plan.newCategories.map((c) => c.title),
-      ['Kurta Sets', 'Frocks', 'School', 'Socks', 'T Shirts', 'Night Suit', 'Baba Suit']);
+      ['Kurta Sets', 'Frocks', 'School', 'Demo School', 'Socks', 'T Shirts', 'Night Suit', 'Baba Suit']);
+    expect(preview.plan.newCategories.where((c) => c.isSubcategory).single.parentId, '+new:School');
     expect(fakes.planner.calls.single.mapping, same(preview.mapping));
 
     // Switching updates off plans again with the same mapping.
@@ -115,8 +117,10 @@ void main() {
 
     var finished = cubit.state as ProductImportFinished;
     expect(finished.mappingSaveError, isNull);
+    // Categories first, then the subcategory under its new category.
     expect(fakes.repository.createdCategories.map((c) => c.title),
-      ['Kurta Sets', 'Frocks', 'School', 'Socks', 'T Shirts', 'Night Suit', 'Baba Suit']);
+      ['Kurta Sets', 'Frocks', 'School', 'Socks', 'T Shirts', 'Night Suit', 'Baba Suit', 'Demo School']);
+    expect(fakes.repository.createdCategories.last.parentId, 'school');
     expect(finished.result.createdCategories.values.map((c) => c.categoryId), contains('kurta-sets'));
     var imported = fakes.repository.importedRows.single;
     expect(imported, hasLength(8));

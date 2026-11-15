@@ -567,13 +567,17 @@ service cloud.firestore {
     function validProduct(productId) {
       let d = request.resource.data;
       let sku = d.get('sku', '');
-      return d.keys().hasOnly(['productId', 'title', 'categoryId', 'gender', 'price', 'discountedPrice',
-                               'salesNumber', 'createdDate', 'images', 'sizes', 'colors',
+      return d.keys().hasOnly(['productId', 'title', 'categoryId', 'subcategoryId', 'gender', 'price',
+                               'discountedPrice', 'salesNumber', 'createdDate', 'images', 'sizes', 'colors',
                                'stock', 'archived', 'description', 'sku', 'updatedAt', 'updatedBy'])
         // Every required field is read below, so a missing one is refused.
         && d.productId == productId
         && d.title is string && d.title.size() >= 1 && d.title.size() <= 200
         && d.categoryId is string && d.categoryId.size() >= 1 && d.categoryId.size() <= 128
+        // Optional subcategory (a category whose parentId is categoryId; the
+        // app checks that), '' or absent for none.
+        && d.get('subcategoryId', '') is string && d.get('subcategoryId', '').size() <= 128
+        && d.get('subcategoryId', '') != d.categoryId
         // 1 Men, 2 Women, 3 Unisex, 4 Boys, 5 Girls, 6 Kids (ProductGender)
         && d.gender is int && d.gender in [1, 2, 3, 4, 5, 6]
         && d.price is number && d.price > 0 && d.price <= 10000000
@@ -594,14 +598,19 @@ service cloud.firestore {
         && stampedByAdmin(d);
     }
 
-    // Category document = {categoryId, title, image} + updatedAt + updatedBy.
-    // categoryId must equal the document id; image is a URL, or '' when the
-    // category has no photo yet (the app shows a placeholder).
+    // Category document = {categoryId, title, image, parentId?} + updatedAt +
+    // updatedBy. categoryId must equal the document id; image is a URL, or ''
+    // when the category has no photo yet (the app shows a placeholder).
+    // parentId: '' (or absent, older documents) for a top-level category,
+    // else the id of its parent category (one level; the app checks that the
+    // parent is a top-level category).
     function validCategory(categoryId) {
       let d = request.resource.data;
       return d.keys().hasAll(['categoryId', 'title', 'image'])
-        && d.keys().hasOnly(['categoryId', 'title', 'image', 'updatedAt', 'updatedBy'])
+        && d.keys().hasOnly(['categoryId', 'title', 'image', 'parentId', 'updatedAt', 'updatedBy'])
         && d.categoryId == categoryId
+        && d.get('parentId', '') is string && d.get('parentId', '').size() <= 128
+        && d.get('parentId', '') != categoryId
         && d.title is string && d.title.size() >= 1 && d.title.size() <= 200
         && d.image is string && d.image.size() <= 2048
         && stampedByAdmin(d);
@@ -773,9 +782,10 @@ service cloud.firestore {
     // values (not numbers), and the app ignores entries it can not use.
     function validImportColumns(m) {
       return m is map
-        && m.keys().hasOnly(['sku', 'title', 'category', 'gender', 'price', 'discountedPrice', 'stock',
-                             'sizes', 'colors', 'images', 'description', 'hidden'])
+        && m.keys().hasOnly(['sku', 'title', 'category', 'subcategory', 'gender', 'price', 'discountedPrice',
+                             'stock', 'sizes', 'colors', 'images', 'description', 'hidden'])
         && optText(m, 'sku', 200) && optText(m, 'title', 200) && optText(m, 'category', 200)
+        && optText(m, 'subcategory', 200)
         && optText(m, 'gender', 200) && optText(m, 'price', 200) && optText(m, 'discountedPrice', 200)
         && optText(m, 'stock', 200) && optText(m, 'sizes', 200) && optText(m, 'colors', 200)
         && optText(m, 'images', 200) && optText(m, 'description', 200) && optText(m, 'hidden', 200);

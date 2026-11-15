@@ -98,7 +98,9 @@ class ProductImportSuggestions {
 
   /// The category named [value] (title or id, case and spaces ignored), or
   /// null when none or several match.
-  static CategoryEntity ? matchCategory(String value, List<CategoryEntity> categories) {
+  static CategoryEntity ? matchCategory(String value, List<CategoryEntity> all) {
+    // A value names a top-level category; subcategories have their own column.
+    var categories = CategoryTree.topLevel(all);
     var key = ProductImportValues.looseKey(value);
     var byId = categories.where((category) => category.categoryId.trim().toLowerCase() == key).toList();
     if (byId.length == 1) return byId.single;
@@ -114,8 +116,10 @@ class ProductImportSuggestions {
       'code', 'articleno', 'itemno'],
     ProductImportField.title: ['title', 'itemnamewoshade', 'itemnamewithoutshade', 'productname', 'itemname',
       'producttitle', 'name', 'product', 'stylename', 'articlename'],
-    ProductImportField.category: ['category', 'categoryname', 'categoryid', 'subcategory', 'department',
+    ProductImportField.category: ['category', 'categoryname', 'categoryid', 'department',
       'producttype', 'itemtype', 'section'],
+    ProductImportField.subcategory: ['subcategory', 'subcategoryname', 'subcategoryid', 'subcat', 'subgroup',
+      'subdepartment'],
     ProductImportField.gender: ['gender', 'sex', 'genderage'],
     ProductImportField.price: ['price', 'mrp', 'listprice', 'regularprice', 'originalprice', 'retailprice', 'rate'],
     ProductImportField.discountedPrice: ['discountedprice', 'discountprice', 'saleprice', 'offerprice',
@@ -134,7 +138,8 @@ class ProductImportSuggestions {
   static const _contains = <ProductImportField, List<String>>{
     ProductImportField.sku: ['sku', 'itemcode', 'code'],
     ProductImportField.title: ['woshade', 'withoutshade', 'withoutcolour', 'withoutcolor', 'name', 'title'],
-    ProductImportField.category: ['category', 'subcategory', 'department'],
+    ProductImportField.subcategory: ['subcategory', 'subcat', 'subgroup'],
+    ProductImportField.category: ['category', 'department'],
     ProductImportField.gender: ['gender'],
     ProductImportField.price: ['mrp', 'price'],
     ProductImportField.discountedPrice: ['discount', 'saleprice', 'offer'],
@@ -187,6 +192,16 @@ class ProductImportSuggestions {
       var column = _levelColumn(table, used, after: fields[ProductImportField.gender]);
       if (column != null) {
         fields[ProductImportField.category] = column;
+        used.add(column);
+      }
+    }
+    // ERP item levels: the level after the category's is its subcategory.
+    var categoryColumn = fields[ProductImportField.category];
+    if (!fields.containsKey(ProductImportField.subcategory) && categoryColumn != null &&
+        _level.hasMatch(ProductImportColumns.normalizeHeader(table.headers[categoryColumn]))) {
+      var column = _levelColumn(table, used, after: categoryColumn);
+      if (column != null && column > categoryColumn) {
+        fields[ProductImportField.subcategory] = column;
         used.add(column);
       }
     }

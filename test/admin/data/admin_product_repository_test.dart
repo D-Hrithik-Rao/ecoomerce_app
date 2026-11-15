@@ -80,7 +80,7 @@ void main() {
       expect(raw.keys.toSet(), {
         'productId', 'title', 'categoryId', 'gender', 'price', 'discountedPrice', 'salesNumber',
         'createdDate', 'images', 'sizes', 'colors', 'stock', 'archived', 'description', 'sku',
-        'updatedAt', 'updatedBy',
+        'subcategoryId', 'updatedAt', 'updatedBy',
       });
       expect(raw['productId'], 'p-new');
       expect(raw['title'], 'Linen Shirt');
@@ -437,7 +437,8 @@ void main() {
       expect(first.image, 'https://example.com/s.jpg');
 
       var raw = (await categories().doc('summer-sale').get()).data()!;
-      expect(raw.keys.toSet(), {'categoryId', 'title', 'image', 'updatedAt', 'updatedBy'});
+      expect(raw.keys.toSet(), {'categoryId', 'title', 'image', 'parentId', 'updatedAt', 'updatedBy'});
+      expect(raw['parentId'], '');
       expect(raw['categoryId'], 'summer-sale');
       expect(raw['title'], 'Summer Sale!');
       expect(raw['image'], 'https://example.com/s.jpg');
@@ -464,6 +465,68 @@ void main() {
       var noPhoto = valueOf(await repository.saveCategory(const CategoryDraft(categoryId: null, title: 'Kids', image: '')));
       expect(noPhoto.image, '');
       expect((await categories().doc(noPhoto.categoryId).get()).data()!['image'], '');
+    });
+
+    test('subcategories: a parent must be a top-level category; one with subcategories stays top-level', () async {
+      await categories().doc('uniform').set({'categoryId': 'uniform', 'title': 'Uniform', 'image': ''});
+      await categories().doc('somaiya').set({'categoryId': 'somaiya', 'title': 'Somaiya', 'image': '', 'parentId': 'uniform'});
+
+      var sub = valueOf(await repository.saveCategory(
+        const CategoryDraft(categoryId: null, title: 'CNMS', image: '', parentId: 'uniform')));
+      expect(sub.parentId, 'uniform');
+      expect((await categories().doc(sub.categoryId).get()).data()!['parentId'], 'uniform');
+
+      expect(errorOf(await repository.saveCategory(
+        const CategoryDraft(categoryId: null, title: 'Deep', image: '', parentId: 'somaiya'))),
+        'A subcategory cannot have subcategories. Choose a top-level category as the parent.');
+      expect(errorOf(await repository.saveCategory(
+        const CategoryDraft(categoryId: null, title: 'Lost', image: '', parentId: 'gone'))),
+        'The parent category no longer exists. Refresh and choose another one.');
+      await categories().doc('shirts').set({'categoryId': 'shirts', 'title': 'Shirts', 'image': ''});
+      expect(errorOf(await repository.saveCategory(
+        const CategoryDraft(categoryId: 'uniform', title: 'Uniform', image: '', parentId: 'shirts'))),
+        'This category has subcategories, so it cannot become a subcategory. Move or delete its subcategories first.');
+      expect(errorOf(await repository.saveCategory(
+        const CategoryDraft(categoryId: 'uniform', title: 'Uniform', image: '', parentId: 'uniform'))),
+        'Choose another parent category.');
+    });
+
+    test('moving a category under a parent files its products under the parent, and back', () async {
+      await categories().doc('uniform').set({'categoryId': 'uniform', 'title': 'Uniform', 'image': ''});
+      await categories().doc('ties').set({'categoryId': 'ties', 'title': 'Ties', 'image': ''});
+      await products().doc('p1').set(productDoc('p1', categoryId: 'ties'));
+      await products().doc('p2').set(productDoc('p2', categoryId: 'uniform'));
+
+      valueOf(await repository.saveCategory(
+        const CategoryDraft(categoryId: 'ties', title: 'Ties', image: '', parentId: 'uniform')));
+      var moved = (await productData('p1'))!;
+      expect(moved['categoryId'], 'uniform');
+      expect(moved['subcategoryId'], 'ties');
+      expect(moved['updatedBy'], isNotEmpty);
+      expect((await productData('p2'))!['subcategoryId'], isNull);
+
+      // A rename keeps everything where it is.
+      valueOf(await repository.saveCategory(
+        const CategoryDraft(categoryId: 'ties', title: 'School Ties', image: '', parentId: 'uniform')));
+      expect((await productData('p1'))!['subcategoryId'], 'ties');
+
+      valueOf(await repository.saveCategory(const CategoryDraft(categoryId: 'ties', title: 'Ties', image: '')));
+      var back = (await productData('p1'))!;
+      expect(back['categoryId'], 'ties');
+      expect(back['subcategoryId'], '');
+    });
+
+    test('a subcategory with products, or a category with subcategories, cannot be deleted', () async {
+      await categories().doc('uniform').set({'categoryId': 'uniform', 'title': 'Uniform', 'image': ''});
+      await categories().doc('somaiya').set({'categoryId': 'somaiya', 'title': 'Somaiya', 'image': '', 'parentId': 'uniform'});
+      await products().doc('p1').set(productDoc('p1', categoryId: 'uniform', extra: {'subcategoryId': 'somaiya'}));
+      await products().doc('p1').update({'categoryId': 'other'});
+
+      expect(errorOf(await repository.deleteCategory(CategoryEntity(categoryId: 'somaiya', title: 'Somaiya', image: ''))),
+        'This subcategory still has products. Move them to another subcategory or remove their subcategory first.');
+      expect(errorOf(await repository.deleteCategory(CategoryEntity(categoryId: 'uniform', title: 'Uniform', image: ''))),
+        'This category has subcategories. Delete them or move them to another category first.');
+      expect((await categories().doc('somaiya').get()).exists, isTrue);
     });
 
     test('a category that still has products cannot be deleted', () async {

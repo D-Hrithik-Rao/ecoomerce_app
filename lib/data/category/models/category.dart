@@ -9,10 +9,14 @@ class CategoryModel {
   final String categoryId;
   final String image;
 
+  /// '' for a top-level category (older documents have no parentId).
+  final String parentId;
+
   CategoryModel({
     required this.title,
     required this.categoryId,
-    required this.image
+    required this.image,
+    this.parentId = '',
   });
 
   Map<String, dynamic> toMap() {
@@ -20,6 +24,7 @@ class CategoryModel {
       'title': title,
       'categoryId': categoryId,
       'image': image,
+      'parentId': parentId,
     };
   }
 
@@ -28,6 +33,7 @@ class CategoryModel {
       title: map['title'] as String,
       categoryId: map['categoryId'] as String,
       image: map['image'] as String,
+      parentId: map['parentId'] is String ? map['parentId'] as String : '',
     );
   }
 
@@ -41,7 +47,8 @@ extension CategoryXModel on CategoryModel {
     return CategoryEntity(
       categoryId: categoryId,
       image: image,
-      title: title
+      title: title,
+      parentId: parentId,
     );
   }
 }

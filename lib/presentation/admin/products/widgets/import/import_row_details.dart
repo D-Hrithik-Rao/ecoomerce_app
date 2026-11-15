@@ -126,6 +126,9 @@ class ImportRowDetails extends StatelessWidget {
     var palette = context.palette;
     var discounted = draft.discountedPrice > 0 && draft.discountedPrice < draft.price;
     var category = importCategoryTitle(draft.categoryId, storeData.categories);
+    if (draft.subcategoryId.trim().isNotEmpty) {
+      category = '$category › ${importCategoryTitle(draft.subcategoryId, storeData.categories)}';
+    }
     var gender = genderLabel(draft.gender);
     var description = draft.description.trim();
     return [

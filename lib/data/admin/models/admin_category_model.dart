@@ -7,11 +7,13 @@ class AdminCategoryModel {
   final String categoryId;
   final String title;
   final String image;
+  final String parentId;
 
   const AdminCategoryModel({
     required this.categoryId,
     required this.title,
     required this.image,
+    this.parentId = '',
   });
 
   factory AdminCategoryModel.fromMap(String categoryId, Map<String, dynamic> map) {
@@ -19,6 +21,7 @@ class AdminCategoryModel {
       categoryId: categoryId,
       title: _text(map['title']),
       image: _text(map['image']),
+      parentId: _text(map['parentId']).trim(),
     );
   }
 
@@ -40,6 +43,7 @@ extension AdminCategoryXModel on AdminCategoryModel {
       categoryId: categoryId,
       title: title,
       image: image,
+      parentId: parentId,
     );
   }
 }

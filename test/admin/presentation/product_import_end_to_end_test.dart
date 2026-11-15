@@ -34,7 +34,10 @@ class _RecordingRepository extends FakeAdminProductRepository {
 const _tallPhone = Size(360, 2400);
 
 /// The cells of [row] (1-based, as Excel shows it) from column A.
-void _putRow(Sheet sheet, int row, List<CellValue ?> cells) {
+void _putRow(Sheet sheet, int row, List<CellValue ?> values) {
+  // The rows below list the columns without Subcategory (column D), which
+  // stays empty.
+  var cells = values.length > 3 ? [...values.take(3), null, ...values.skip(3)] : values;
   for (var column = 0; column < cells.length; column++) {
     var value = cells[column];
     if (value != null) {
@@ -50,7 +53,7 @@ Uint8List _fillTemplate(Uint8List template) {
   TextCellValue text(String value) => TextCellValue(value);
   var excel = Excel.decodeBytes(template);
   var sheet = excel['Products'];
-  // Columns: SKU, Title, Category, Gender, Price, Discounted price, Stock,
+  // Columns: SKU, Title, Category, (Subcategory,) Gender, Price, Discounted price, Stock,
   // Sizes, Colors, Image URLs, Description, Hidden, then "Supplier".
   _putRow(sheet, 1, [for (var i = 0; i < 12; i++) null, text('Supplier')]);
   // New: lower-case SKU with a trailing space, double space in the title,

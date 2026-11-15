@@ -28,6 +28,9 @@ class ProductEntity {
   /// products created before SKUs existed.
   final String sku;
 
+  /// Subcategory (a category whose parent is [categoryId]); '' for none.
+  final String subcategoryId;
+
   ProductEntity({
     required this.categoryId,
     required this.colors,
@@ -43,7 +46,8 @@ class ProductEntity {
     this.stock,
     this.archived = false,
     this.description = '',
-    this.sku = ''
+    this.sku = '',
+    this.subcategoryId = '',
   });
 
 }

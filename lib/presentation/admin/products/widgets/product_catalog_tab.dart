@@ -3,6 +3,7 @@ import 'package:babli_fashion/core/constants/admin_config.dart';
 import 'package:babli_fashion/domain/product/entities/product.dart';
 import 'package:babli_fashion/presentation/admin/helpers/admin_format.dart';
 import 'package:babli_fashion/presentation/admin/widgets/admin_states.dart';
+import 'package:babli_fashion/domain/category/entity/category.dart';
 import 'package:flutter/material.dart';
 
 import '../bloc/admin_products_state.dart';
@@ -72,8 +73,11 @@ class ProductCatalogTab extends StatelessWidget {
     } else {
       var categoryOptions = [
         const FilterOption('', 'All categories'),
-        for (var category in state.categories)
+        for (var category in CategoryTree.topLevel(state.categories)) ...[
           FilterOption(category.categoryId, category.title),
+          for (var child in CategoryTree.childrenOf(category.categoryId, state.categories))
+            FilterOption(child.categoryId, '${category.title} › ${child.title}'),
+        ],
       ];
       // Keep a filter on a category that no longer exists selectable.
       if (filters.categoryId.isNotEmpty &&
@@ -159,7 +163,7 @@ class ProductCatalogTab extends StatelessWidget {
           var product = products[index];
           return AdminProductTile(
             product: product,
-            categoryTitle: state.categoryTitle(product.categoryId),
+            categoryTitle: state.productCategoryTitle(product),
             busy: state.busyIds.contains(product.productId),
             onTap: () => onOpen(product),
             onAction: (action) => onAction(product, action),

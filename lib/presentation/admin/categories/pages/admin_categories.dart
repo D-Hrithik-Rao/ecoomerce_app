@@ -57,9 +57,15 @@ class _AdminCategoriesViewState extends State<_AdminCategoriesView> {
     showAdminMessage(context, error, isError: true);
   }
 
-  Future<void> _openEditor({CategoryEntity ? category}) async {
+  Future<void> _openEditor({CategoryEntity ? category, String parentId = ''}) async {
+    var state = _cubit.state;
+    var categories = state is AdminCategoriesLoaded ? state.categories : const <CategoryEntity>[];
     var saved = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(builder: (_) => AdminCategoryEditorPage(category: category)),
+      MaterialPageRoute(builder: (_) => AdminCategoryEditorPage(
+        category: category,
+        categories: categories,
+        parentId: parentId,
+      )),
     );
     if (saved == true && mounted) await _refresh();
   }
@@ -70,6 +76,16 @@ class _AdminCategoriesViewState extends State<_AdminCategoriesView> {
 
   Future<void> _delete(CategoryEntity category, AdminCategoriesLoaded state) async {
     var name = category.title.trim().isEmpty ? 'this category' : '"${category.title.trim()}"';
+    var children = CategoryTree.childrenOf(category.categoryId, state.categories).length;
+    if (children > 0) {
+      showAdminMessage(
+        context,
+        '$name has ${AdminFormat.plural(children, 'subcategory', 'subcategories')}. Delete them or move them to '
+        'another category first.',
+        isError: true,
+      );
+      return;
+    }
     var count = state.productCount(category.categoryId);
     if (count != null && count > 0) {
       var them = count == 1 ? 'it' : 'them';
@@ -250,8 +266,11 @@ class _AdminCategoriesViewState extends State<_AdminCategoriesView> {
         ),
         itemBuilder: (context, index) {
           var category = categories[index];
+          var parent = category.isSubcategory ? CategoryTree.find(category.parentId, state.categories) : null;
           return CategoryCard(
             category: category,
+            parentTitle: parent?.title,
+            subcategoryCount: parent == null ? CategoryTree.childrenOf(category.categoryId, state.categories).length : 0,
             productCount: state.productCount(category.categoryId),
             archivedCount: state.archivedCount(category.categoryId),
             busy: state.busyIds.contains(category.categoryId),
@@ -260,6 +279,9 @@ class _AdminCategoriesViewState extends State<_AdminCategoriesView> {
               switch (action) {
                 case CategoryMenuAction.edit:
                   _openEditor(category: category);
+                  break;
+                case CategoryMenuAction.addSubcategory:
+                  _openEditor(parentId: category.categoryId);
                   break;
                 case CategoryMenuAction.delete:
                   _delete(category, state);

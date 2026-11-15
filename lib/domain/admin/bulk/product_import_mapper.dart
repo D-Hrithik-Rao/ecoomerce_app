@@ -101,7 +101,10 @@ class ProductImportMapper {
     }
     var used = {
       for (var row in rows)
-        if (row.draft != null && ProductImportCategories.isNew(row.draft!.categoryId)) row.draft!.categoryId,
+        if (row.draft != null) ...[
+          if (ProductImportCategories.isNew(row.draft!.categoryId)) row.draft!.categoryId,
+          if (ProductImportCategories.isNewSub(row.draft!.subcategoryId)) row.draft!.subcategoryId,
+        ],
     };
     return ProductImportPlan(
       fileName: fileName,
@@ -126,6 +129,10 @@ class ProductImportMapper {
 
     if (mapping.groups && ImportColumns.indexOf(table, mapping.groupBy) == null) {
       problems.add('Choose the column to group rows by, or turn grouping off.');
+    }
+    var subcategory = mapping.source(ProductImportField.subcategory);
+    if (columnMissing(subcategory)) {
+      problems.add('The column "${subcategory.column}" chosen for Subcategory is not in this file.');
     }
     for (var column in ProductImportColumns.requiredColumns) {
       var field = column.field;
@@ -260,6 +267,20 @@ class ProductImportMapper {
         );
       }
       cells[ProductImportField.category] = categoryId;
+
+      // Subcategory: the category's subcategory with that name, else a new
+      // one under it.
+      var rawSubcategory = first(ProductImportField.subcategory);
+      var subcategoryId = '';
+      if (rawSubcategory.isNotEmpty && categoryId.isNotEmpty) {
+        differs(ProductImportField.subcategory, 'subcategories');
+        var subcategory = ProductImportCategories.subcategoryFor(rawSubcategory, categoryId, categories);
+        if (subcategory != null) {
+          subcategoryId = subcategory.categoryId;
+          if (ProductImportCategories.isNewSub(subcategoryId)) newCategories[subcategoryId] = subcategory;
+        }
+      }
+      cells[ProductImportField.subcategory] = subcategoryId;
 
       // Gender: matched value, else the fixed one.
       var rawGender = first(ProductImportField.gender);

@@ -286,7 +286,7 @@ void main() {
       );
       expect(plan.notices, [
         'The column "Notes" is not used and was ignored.',
-        'Columns M, P have values but no name in row 1, so they were ignored. If you need them, type their names '
+        'Columns N, Q have values but no name in row 1, so they were ignored. If you need them, type their names '
           'in row 1 (e.g. Hidden) and upload the file again.',
       ]);
     });

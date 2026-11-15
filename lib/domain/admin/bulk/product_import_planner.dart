@@ -222,11 +222,26 @@ class _RowPlanner {
         _productsWithoutSku.putIfAbsent(ProductImportValues.looseKey(product.title), () => []).add(product);
       }
     }
-    for (var category in context.categories) {
+    // A Category cell names a top-level category; a Subcategory cell one of
+    // its subcategories.
+    var topLevel = _topLevel;
+    for (var category in topLevel) {
       _categoriesById.putIfAbsent(category.categoryId.trim().toLowerCase(), () => []).add(category);
       _categoriesByTitle.putIfAbsent(ProductImportValues.looseKey(category.title), () => []).add(category);
     }
+    var topIds = {for (var category in topLevel) category.categoryId};
+    for (var category in context.categories) {
+      if (category.isSubcategory && !topIds.contains(category.categoryId)) {
+        _subcategoriesByParent.putIfAbsent(category.parentId.trim(), () => []).add(category);
+      }
+    }
   }
+
+  /// Parent category id -> its subcategories.
+  final _subcategoriesByParent = <String, List<CategoryEntity>>{};
+
+  /// The categories a Category cell can name.
+  late final List<CategoryEntity> _topLevel = CategoryTree.topLevel(context.categories);
 
   String _cell(SpreadsheetRow row, ProductImportField field) {
     var index = columns[field];
@@ -295,6 +310,17 @@ class _RowPlanner {
     String ? categoryId = usable(ProductImportField.category)
       ? _category(text(ProductImportField.category), error)
       : null;
+    String ? subcategoryId;
+    if (usable(ProductImportField.subcategory)) {
+      var parentId = categoryId ?? matched?.categoryId;
+      if (parentId == null || parentId.trim().isEmpty) {
+        if (!hasError(ProductImportField.category)) {
+          error(ProductImportField.subcategory, 'Fill in Category to choose a subcategory.');
+        }
+      } else {
+        subcategoryId = _subcategory(text(ProductImportField.subcategory), parentId, error);
+      }
+    }
 
     int ? gender;
     if (usable(ProductImportField.gender)) {
@@ -401,6 +427,7 @@ class _RowPlanner {
         draft = ProductDraft.empty(newProductId()).copyWith(
           title: title ?? '',
           categoryId: categoryId ?? '',
+          subcategoryId: subcategoryId ?? '',
           gender: gender,
           price: price ?? 0,
           discountedPrice: discountedPrice ?? 0,
@@ -425,6 +452,10 @@ class _RowPlanner {
         draft = ProductDraft.fromEntity(current).copyWith(
           title: title,
           categoryId: categoryId,
+          // A new category without a subcategory cell leaves the old
+          // category's subcategory behind.
+          subcategoryId: subcategoryId ??
+            (categoryId != null && categoryId.trim() != current.categoryId.trim() ? '' : null),
           gender: gender,
           price: price,
           discountedPrice: discountedPrice,
@@ -482,6 +513,32 @@ class _RowPlanner {
 
   // ---------------------------------------------------------------- Values
 
+  /// The subcategory of [parentId] named [value] (id or title, case and
+  /// spaces ignored).
+  String ? _subcategory(String value, String parentId, void Function(ProductImportField ?, String) error) {
+    var key = ProductImportValues.looseKey(value);
+    var children = _subcategoriesByParent[parentId.trim()] ?? const <CategoryEntity>[];
+    var byId = children.where((category) => ProductImportValues.looseKey(category.categoryId) == key).toList();
+    if (byId.length == 1) return byId.single.categoryId;
+    var byTitle = children.where((category) => ProductImportValues.looseKey(category.title) == key).toList();
+    if (byTitle.length == 1) return byTitle.single.categoryId;
+    var parent = _categoriesById[parentId.trim().toLowerCase()];
+    var parentName = parent == null || parent.isEmpty ? 'this category' : '"${parent.first.title.trim()}"';
+    if (byTitle.length > 1) {
+      error(ProductImportField.subcategory, 'Subcategory ${_quote(value)} matches ${byTitle.length} subcategories of '
+        '$parentName. Enter the subcategory id instead: '
+        '${_listSome(byTitle.map((category) => category.categoryId).toList())}.');
+    } else if (children.isEmpty) {
+      error(ProductImportField.subcategory, 'Subcategory ${_quote(value)} not found: $parentName has no '
+        'subcategories. Add it in the Categories section first, or leave the cell empty.');
+    } else {
+      var names = children.map((category) => category.title.trim()).toList();
+      error(ProductImportField.subcategory, 'Subcategory ${_quote(value)} not found in $parentName. '
+        'Use one of: ${_listSome(names)}.');
+    }
+    return null;
+  }
+
   String ? _category(String value, void Function(ProductImportField ?, String) error) {
     var key = ProductImportValues.looseKey(value);
     var byId = _categoriesById[key] ?? const <CategoryEntity>[];
@@ -491,11 +548,11 @@ class _RowPlanner {
     if (byTitle.length > 1) {
       error(ProductImportField.category, 'Category ${_quote(value)} matches ${byTitle.length} categories. '
         'Enter the category id instead: ${_listSome(byTitle.map((category) => category.categoryId).toList())}.');
-    } else if (context.categories.isEmpty) {
+    } else if (_topLevel.isEmpty) {
       error(ProductImportField.category, 'Category ${_quote(value)} not found. Add the category in the '
         'Categories section first.');
     } else {
-      var names = context.categories.map((category) => category.title.trim()).toList();
+      var names = _topLevel.map((category) => category.title.trim()).toList();
       error(ProductImportField.category, 'Category ${_quote(value)} not found. Use one of: ${_listSome(names)}.');
     }
     return null;
@@ -637,6 +694,7 @@ class _RowPlanner {
     return [
       if (title(draft.title) != title(product.title)) ProductImportField.title,
       if (draft.categoryId.trim() != product.categoryId.trim()) ProductImportField.category,
+      if (draft.subcategoryId.trim() != product.subcategoryId.trim()) ProductImportField.subcategory,
       if (draft.gender != product.gender) ProductImportField.gender,
       if (draft.price != product.price) ProductImportField.price,
       if (draft.discountedPrice != product.discountedPrice) ProductImportField.discountedPrice,

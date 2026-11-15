@@ -211,6 +211,8 @@ class ProductTemplate {
 
   static List<XlsxSheet> sheets(List<CategoryEntity> categories) {
     var columns = ProductImportColumns.all;
+    var topLevel = CategoryTree.topLevel(categories);
+    var subcategories = [for (var category in categories) if (!topLevel.contains(category)) category];
     var instructions = <List<XlsxCell ?>>[];
     // Single lines are not wrapped: column A is narrow, and unwrapped text
     // runs on over the empty cells to its right. Keep them short enough to
@@ -246,9 +248,11 @@ class ProductTemplate {
         ? 'Always'
         : column.required ? 'For new products' : 'Optional';
       // The store's own first category is a better example than a made-up one.
-      var example = column.field == ProductImportField.category && categories.isNotEmpty
-        ? categories.first.title.trim()
-        : column.example;
+      var example = switch (column.field) {
+        ProductImportField.category when topLevel.isNotEmpty => topLevel.first.title.trim(),
+        ProductImportField.subcategory when subcategories.isNotEmpty => subcategories.first.title.trim(),
+        _ => column.example,
+      };
       instructions.add([
         XlsxCell(column.templateHeader, XlsxStyle.bold),
         XlsxCell(required, XlsxStyle.wrap),
@@ -260,18 +264,38 @@ class ProductTemplate {
 
     instructions.add([const XlsxCell('Categories', XlsxStyle.bold)]);
     String ? categoryList;
-    if (categories.isEmpty) {
+    if (topLevel.isEmpty) {
       line('No categories yet. Add them in the Categories section of the app first.');
     } else {
       line('Use the category name (or its id) exactly as listed.');
       instructions.add([const XlsxCell('Name', XlsxStyle.header), const XlsxCell('Id', XlsxStyle.header)]);
       var first = instructions.length + 1;
-      for (var category in categories) {
+      for (var category in topLevel) {
         instructions.add([XlsxCell(category.title.trim()), XlsxCell(category.categoryId)]);
       }
       categoryList = '$instructionsSheet!\$A\$$first:\$A\$${instructions.length}';
     }
     blank();
+
+    if (subcategories.isNotEmpty) {
+      instructions.add([const XlsxCell('Subcategories', XlsxStyle.bold)]);
+      line('Optional. Use a subcategory of the row\'s category, by name (or id) as listed.');
+      instructions.add([
+        const XlsxCell('Category', XlsxStyle.header),
+        const XlsxCell('Subcategory', XlsxStyle.header),
+        const XlsxCell('Id', XlsxStyle.header),
+      ]);
+      for (var parent in topLevel) {
+        for (var category in CategoryTree.childrenOf(parent.categoryId, categories)) {
+          instructions.add([
+            XlsxCell(parent.title.trim()),
+            XlsxCell(category.title.trim()),
+            XlsxCell(category.categoryId),
+          ]);
+        }
+      }
+      blank();
+    }
 
     instructions.add([const XlsxCell('Colors you can use without a hex code', XlsxStyle.bold)]);
     instructions.add([const XlsxCell('Name', XlsxStyle.header), const XlsxCell('Hex code', XlsxStyle.header)]);
@@ -325,6 +349,7 @@ class ProductTemplate {
     ProductImportField.sku: 18,
     ProductImportField.title: 32,
     ProductImportField.category: 18,
+    ProductImportField.subcategory: 18,
     ProductImportField.gender: 11,
     ProductImportField.price: 12,
     ProductImportField.discountedPrice: 18,

@@ -258,6 +258,17 @@ class ImportMappingView extends StatelessWidget {
       ));
     }
 
+    if (field == ProductImportField.subcategory && source.hasColumn) {
+      children.add(Padding(
+        padding: const EdgeInsets.fromLTRB(4, 6, 4, 0),
+        child: Text(
+          'Each value becomes a subcategory of the product\'s category. New subcategories are created when '
+            'you import.',
+          style: TextStyle(color: palette.textMuted, fontSize: 12),
+        ),
+      ));
+    }
+
     if (ProductImportMapping.fixedValueFields.contains(field)) {
       var fixedLabel = source.hasColumn ? 'When the cell is empty or not matched' : 'For every product';
       children.add(const SizedBox(height: 8));
@@ -312,9 +323,10 @@ class ImportMappingView extends StatelessWidget {
     );
   }
 
+  /// Top-level categories, each once (a Category value names one of them).
   List<CategoryEntity> _uniqueCategories() {
     var seen = <String>{};
-    return [for (var category in categories) if (seen.add(category.categoryId)) category];
+    return [for (var category in CategoryTree.topLevel(categories)) if (seen.add(category.categoryId)) category];
   }
 
   /// The SKU the first group gets, e.g. "DEMO-KURTA-101".

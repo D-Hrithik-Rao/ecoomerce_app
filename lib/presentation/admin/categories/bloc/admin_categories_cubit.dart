@@ -68,15 +68,24 @@ class AdminCategoriesCubit extends Cubit<AdminCategoriesState> {
       var categoriesError = categoriesResult.fold((error) => error, (_) => null);
       if (categoriesError != null) return categoriesError;
 
-      var categories = List.of(categoriesResult.getOrElse(() => const []))
+      var sorted = List.of(categoriesResult.getOrElse(() => const []))
         ..sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+      // Each category followed by its subcategories.
+      var categories = [
+        for (var category in CategoryTree.topLevel(sorted)) ...[
+          category,
+          ...CategoryTree.childrenOf(category.categoryId, sorted),
+        ],
+      ];
       var products = productsResult.getOrElse(() => const []);
       var counts = <String, int>{};
       var archived = <String, int>{};
+      // A category counts the products of its subcategories too (they are
+      // filed under it).
       for (var product in products) {
-        counts[product.categoryId] = (counts[product.categoryId] ?? 0) + 1;
-        if (product.archived) {
-          archived[product.categoryId] = (archived[product.categoryId] ?? 0) + 1;
+        for (var id in {product.categoryId, if (product.subcategoryId.trim().isNotEmpty) product.subcategoryId}) {
+          counts[id] = (counts[id] ?? 0) + 1;
+          if (product.archived) archived[id] = (archived[id] ?? 0) + 1;
         }
       }
 

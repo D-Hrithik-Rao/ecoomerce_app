@@ -123,6 +123,7 @@ enum ProductImportField {
   sku,
   title,
   category,
+  subcategory,
   gender,
   price,
   discountedPrice,
@@ -199,6 +200,15 @@ class ProductImportColumns {
       help: 'Category name exactly as it appears in the app.',
       example: 'T-Shirts',
       aliases: ['categoryname', 'categoryid'],
+    ),
+    ProductImportColumn(
+      field: ProductImportField.subcategory,
+      header: 'Subcategory',
+      required: false,
+      help: 'Optional: a subcategory of the row\'s category, by name as it appears in the app. '
+        'An empty cell keeps the current subcategory.',
+      example: 'Polo',
+      aliases: ['subcategoryname', 'subcategoryid', 'subcat'],
     ),
     ProductImportColumn(
       field: ProductImportField.gender,

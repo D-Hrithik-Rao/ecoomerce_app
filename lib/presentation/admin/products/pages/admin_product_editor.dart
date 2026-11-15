@@ -10,6 +10,7 @@ import 'package:babli_fashion/presentation/admin/widgets/admin_cards.dart';
 import 'package:babli_fashion/presentation/admin/widgets/admin_feedback.dart';
 import 'package:babli_fashion/presentation/admin/widgets/admin_states.dart';
 import 'package:babli_fashion/presentation/admin/widgets/status_chips.dart';
+import 'package:babli_fashion/domain/category/entity/category.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -514,6 +515,10 @@ class _ProductFormState extends State<_ProductForm> {
         // the next label.
         const SizedBox(height: 14),
         _categoryField(state),
+        if (_subcategoryField(state) case var subcategory?) ...[
+          const SizedBox(height: 14),
+          subcategory,
+        ],
         const SizedBox(height: 16),
         _label('Gender'),
         const SizedBox(height: 8),
@@ -584,7 +589,7 @@ class _ProductFormState extends State<_ProductForm> {
     var value = categoryId.isEmpty ? null : state.draft.categoryId;
     var seen = <String>{};
     var items = <DropdownMenuItem<String>>[
-      for (var category in state.categories)
+      for (var category in CategoryTree.topLevel(state.categories))
         if (seen.add(category.categoryId))
           DropdownMenuItem(
             value: category.categoryId,
@@ -621,6 +626,53 @@ class _ProductFormState extends State<_ProductForm> {
           onChanged: (id) {
             if (id != null) _cubit.setCategory(id);
           },
+        ),
+      ),
+    );
+  }
+
+  /// Subcategories of the chosen category; null when it has none (and the
+  /// product has none).
+  Widget ? _subcategoryField(ProductEditorReady state) {
+    var palette = context.palette;
+    var draft = state.draft;
+    var children = CategoryTree.childrenOf(draft.categoryId, state.categories);
+    var current = draft.subcategoryId.trim();
+    if (children.isEmpty && current.isEmpty) return null;
+    var items = <DropdownMenuItem<String>>[
+      DropdownMenuItem(value: '', child: Text('None', style: TextStyle(color: palette.textMuted))),
+      for (var category in children)
+        DropdownMenuItem(
+          value: category.categoryId,
+          child: Text(category.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+        ),
+    ];
+    var missing = current.isNotEmpty && !children.any((category) => category.categoryId == current);
+    if (missing) {
+      items.add(DropdownMenuItem(
+        value: current,
+        child: Text('Missing subcategory ($current)', maxLines: 1, overflow: TextOverflow.ellipsis),
+      ));
+    }
+    return InputDecorator(
+      decoration: InputDecoration(
+        labelText: 'Subcategory (optional)',
+        helperText: missing
+          ? 'This subcategory is not in the chosen category any more. Choose another one or None.'
+          : null,
+        contentPadding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<String>(
+          key: const Key('product-subcategory'),
+          value: current,
+          isExpanded: true,
+          dropdownColor: adminMenuColor(context),
+          borderRadius: BorderRadius.circular(10),
+          iconEnabledColor: palette.icon,
+          style: context.textTheme.titleMedium?.copyWith(color: palette.textPrimary, fontSize: 16),
+          items: items,
+          onChanged: (id) => _cubit.setSubcategory(id ?? ''),
         ),
       ),
     );

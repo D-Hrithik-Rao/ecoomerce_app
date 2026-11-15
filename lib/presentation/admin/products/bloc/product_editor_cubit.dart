@@ -81,7 +81,14 @@ class ProductEditorCubit extends Cubit<ProductEditorState> {
     field: ProductDraftValidator.fieldSku,
   );
 
-  void setCategory(String categoryId) => _update((draft) => draft.copyWith(categoryId: categoryId));
+  /// A new category clears the subcategory (it belonged to the old one).
+  void setCategory(String categoryId) => _update((draft) => draft.copyWith(
+    categoryId: categoryId,
+    subcategoryId: categoryId == draft.categoryId ? null : '',
+  ));
+
+  /// '' for no subcategory.
+  void setSubcategory(String subcategoryId) => _update((draft) => draft.copyWith(subcategoryId: subcategoryId));
 
   void setGender(int gender) => _update((draft) => draft.copyWith(gender: gender));
 

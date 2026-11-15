@@ -12,6 +12,9 @@ class ProductDraft {
   final String title;
   final String categoryId;
 
+  /// Subcategory of [categoryId]; '' for none.
+  final String subcategoryId;
+
   /// A [ProductGender] code: 1 = Men, 2 = Women, 3 = Unisex, 4 = Boys,
   /// 5 = Girls, 6 = Kids.
   final int gender;
@@ -57,6 +60,7 @@ class ProductDraft {
     required this.description,
     required this.createdDate,
     this.sku = '',
+    this.subcategoryId = '',
   });
 
   factory ProductDraft.empty(String productId) {
@@ -97,6 +101,7 @@ class ProductDraft {
       description: product.description,
       createdDate: product.createdDate,
       sku: product.sku,
+      subcategoryId: product.subcategoryId,
     );
   }
 
@@ -114,6 +119,7 @@ class ProductDraft {
     bool ? archived,
     String ? description,
     String ? sku,
+    String ? subcategoryId,
   }) {
     return ProductDraft(
       productId: productId,
@@ -132,6 +138,7 @@ class ProductDraft {
       description: description ?? this.description,
       createdDate: createdDate,
       sku: sku ?? this.sku,
+      subcategoryId: subcategoryId ?? this.subcategoryId,
     );
   }
 }
@@ -145,10 +152,14 @@ class CategoryDraft {
   /// Image URL (Storage download URL or other http URL).
   final String image;
 
+  /// Parent category id for a subcategory; '' for a top-level category.
+  final String parentId;
+
   const CategoryDraft({
     required this.categoryId,
     required this.title,
     required this.image,
+    this.parentId = '',
   });
 
   bool get isNew => categoryId == null;

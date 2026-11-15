@@ -147,7 +147,8 @@ bool matchesStatus(ProductEntity product, CatalogStatusFilter filter) {
 List<ProductEntity> filterCatalog(List<ProductEntity> products, CatalogFilters filters) {
   return products.where((product) =>
     matchesQuery(product, filters.query) &&
-    (filters.categoryId.isEmpty || product.categoryId == filters.categoryId) &&
+    (filters.categoryId.isEmpty || product.categoryId == filters.categoryId ||
+      product.subcategoryId == filters.categoryId) &&
     matchesStatus(product, filters.status) &&
     matchesStock(product, filters.stock)
   ).toList();

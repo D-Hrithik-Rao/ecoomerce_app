@@ -127,7 +127,7 @@ class ProductInventoryTab extends StatelessWidget {
           var product = products[index];
           return InventoryTile(
             product: product,
-            categoryTitle: state.categoryTitle(product.categoryId),
+            categoryTitle: state.productCategoryTitle(product),
             busy: state.busyIds.contains(product.productId),
             onOpen: () => onOpen(product),
             onAction: (action) => onAction(product, action),

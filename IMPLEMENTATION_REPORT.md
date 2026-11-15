@@ -750,3 +750,20 @@ This was a presentation-only change. Firebase, data models, cart and checkout ca
   - Admin side: `lib/domain/admin/entities/banner_draft.dart`, `domain/admin/usecases/banner_usecases.dart`, `data/admin/repository/admin_banner_repository_impl.dart` and `presentation/admin/banners/`.
   - Uploads now go through one shared helper, `data/admin/source/admin_image_uploader.dart`, which the product uploads use too, with the same behavior.
 - **Tests:** `flutter analyze` shows only the pre-existing info; `flutter test` 495 passed, including `test/admin/data/admin_banner_repository_test.dart`, `test/theme/banners_test.dart` and banner screenshots in both themes; rules emulator tests 304 passing.
+
+## 14. Subcategories (added 2026-11-15)
+
+- **What it does:** a category can have subcategories, one level deep (for example Uniform › Somaiya, Uniform › CNMS).
+  - **Store:** the home screen and All categories list top-level categories only. A category page shows its subcategories as chips ("All" first) that filter its products. A banner that opens a subcategory shows the parent's products with that subcategory chosen.
+  - **Admin, Categories:** "Add subcategory" on a category's menu, and a "Parent category" choice in the category editor. Subcategories are listed right after their category, with "Subcategory of …". A category with subcategories stays top-level and can't be deleted until they are deleted or moved. A subcategory with products can't be deleted either.
+  - **Moving a category:** when a category becomes a subcategory (or goes back to the top level), its products move with it, in batches of 400.
+  - **Admin, Products:** the editor shows a Subcategory field when the chosen category has subcategories. Changing the category clears the subcategory. Lists show "Category › Subcategory", and the category filter also lists subcategories.
+  - **Bulk upload:** a new optional **Subcategory** column, right after Category in the template.
+    - Template files: a subcategory of the row's category, by name or id. It must already exist. An empty cell keeps the current subcategory, and a new Category without a Subcategory clears it.
+    - ERP files (column matching): each value becomes the matching subcategory of the product's category, or a new one created on import (categories first, then their subcategories). The level after the category's (e.g. LEVEL3 after LEVEL2) and "Sub Category" headers are suggested automatically. Set it to "Not in the file" to skip subcategories.
+- **Data:**
+  - `Categories/{id}` gets `parentId`: '' (or absent, on older documents) for a top-level category.
+  - `Products/{id}` gets `subcategoryId`: '' (or absent) for none. `categoryId` stays the top-level category, so existing queries and older app builds keep working.
+- **Rules:** `validCategory` allows `parentId` (text, not its own id), `validProduct` allows `subcategoryId` (text, not equal to `categoryId`), and `validImportColumns` allows a `subcategory` column. **Deploy `firestore.rules`** before using subcategories.
+- **Also in this update:** a product can have up to 60 sizes (was 20); rules and app changed together.
+- **Tests:** new `test/domain/product_subcategory_test.dart`, `test/theme/subcategories_test.dart`, `test/admin/presentation/subcategory_admin_test.dart`, and repository tests for parents, product moves and delete guards. Rules emulator tests cover `parentId` and `subcategoryId`.

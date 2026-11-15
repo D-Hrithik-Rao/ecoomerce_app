@@ -157,7 +157,11 @@ void main() {
       var table = await readTable('export.xlsx', bytes);
       expect(table.sheetName, 'Products');
       expect(table.headerRowNumber, 1);
-      expect(table.headers, ProductImportColumns.all.map((column) => column.header).toList());
+      // The fixture has the template's columns from before the Subcategory column.
+      expect(table.headers, [
+        for (var column in ProductImportColumns.all)
+          if (column.field != ProductImportField.subcategory) column.header,
+      ]);
       expect(rowsByNumber(table), {
         2: ['BF-S-001', 'Linen Shirt', 'Shirts', 'M', '1499', '0', '10', 'M, L', 'White', 'https://example.com/linen.jpg',
           'Breathable "linen" & cotton <blend>', 'no'],
@@ -429,12 +433,12 @@ void main() {
       var products = parts['xl/worksheets/sheet1.xml']!;
       // Required headers use the amber style, optional ones the grey style.
       expect(products, contains('<c r="A1" s="${XlsxStyle.requiredHeader.index}" t="s">'));
-      expect(products, contains('<c r="F1" s="${XlsxStyle.header.index}" t="s">'));
+      expect(products, contains('<c r="D1" s="${XlsxStyle.header.index}" t="s">'));
       expect(products, contains('tabSelected="1"'));
       expect(products, contains('state="frozen"'));
       expect(products, contains('<col min="1" max="1" width="18.0" customWidth="1" style="${XlsxStyle.text.index}"/>'));
-      expect(products, contains('<col min="5" max="5" width="12.0" customWidth="1"/>'));
-      expect(products, contains('sqref="D2:D20001"><formula1>&quot;Men,Women,Unisex,Boys,Girls,Kids&quot;</formula1>'));
+      expect(products, contains('<col min="6" max="6" width="12.0" customWidth="1"/>'));
+      expect(products, contains('sqref="E2:E20001"><formula1>&quot;Men,Women,Unisex,Boys,Girls,Kids&quot;</formula1>'));
       expect(products, contains('sqref="C2:C20001"><formula1>Instructions!\$A\$'));
       expect(products, isNot(contains('<row r="2"')));
       for (var xml in parts.entries.where((entry) => entry.key.endsWith('.xml') || entry.key.endsWith('.rels'))) {

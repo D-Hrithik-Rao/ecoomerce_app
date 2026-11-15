@@ -19,6 +19,7 @@ class ProductModel {
   final bool archived;
   final String description;
   final String sku;
+  final String subcategoryId;
 
   ProductModel({
     required this.categoryId,
@@ -35,7 +36,8 @@ class ProductModel {
     this.stock,
     this.archived = false,
     this.description = '',
-    this.sku = ''
+    this.sku = '',
+    this.subcategoryId = '',
   });
 
 
@@ -66,6 +68,8 @@ class ProductModel {
       // Not a string (e.g. a number typed in the Firebase console): read as
       // no SKU, so the product still shows and the editor asks for one.
       sku: map['sku'] is String ? map['sku'] as String : '',
+      // Older documents have none.
+      subcategoryId: map['subcategoryId'] is String ? map['subcategoryId'] as String : '',
     );
   }
 
@@ -86,6 +90,7 @@ class ProductModel {
       'archived': archived,
       'description': description,
       'sku': sku,
+      'subcategoryId': subcategoryId,
     };
   }
 
@@ -108,7 +113,8 @@ extension ProductXModel on ProductModel {
       stock: stock,
       archived: archived,
       description: description,
-      sku: sku
+      sku: sku,
+      subcategoryId: subcategoryId,
     );
   }
 }
@@ -130,7 +136,8 @@ extension ProductXEntity on ProductEntity {
       stock: stock,
       archived: archived,
       description: description,
-      sku: sku
+      sku: sku,
+      subcategoryId: subcategoryId,
     );
   }
 }

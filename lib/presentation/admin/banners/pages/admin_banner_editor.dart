@@ -9,6 +9,7 @@ import 'package:babli_fashion/presentation/admin/widgets/admin_app_bar.dart';
 import 'package:babli_fashion/presentation/admin/widgets/admin_cards.dart';
 import 'package:babli_fashion/presentation/admin/widgets/admin_feedback.dart';
 import 'package:babli_fashion/presentation/admin/widgets/admin_host.dart';
+import 'package:babli_fashion/domain/category/entity/category.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -344,8 +345,15 @@ class _BannerEditorViewState extends State<_BannerEditorView> {
       ),
       items: [
         const DropdownMenuItem(value: '', child: Text('Nothing (banner is not tappable)')),
-        for (var category in categories)
+        // Each category followed by its subcategories ("Uniform › Somaiya").
+        for (var category in CategoryTree.topLevel(categories)) ...[
           DropdownMenuItem(value: category.categoryId, child: Text(category.title, overflow: TextOverflow.ellipsis)),
+          for (var child in CategoryTree.childrenOf(category.categoryId, categories))
+            DropdownMenuItem(
+              value: child.categoryId,
+              child: Text('${category.title} › ${child.title}', overflow: TextOverflow.ellipsis),
+            ),
+        ],
       ],
       onChanged: (value) => _cubit.setCategory(value ?? ''),
     );

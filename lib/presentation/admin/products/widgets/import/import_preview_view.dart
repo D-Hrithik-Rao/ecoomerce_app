@@ -5,6 +5,7 @@ import 'package:babli_fashion/domain/admin/bulk/product_import.dart';
 import 'package:babli_fashion/domain/admin/product_draft_validator.dart';
 import 'package:babli_fashion/presentation/admin/helpers/admin_format.dart';
 import 'package:babli_fashion/presentation/admin/widgets/admin_states.dart';
+import 'package:babli_fashion/domain/category/entity/category.dart';
 import 'package:flutter/material.dart';
 
 import '../../bloc/product_import_state.dart';
@@ -216,11 +217,17 @@ class ImportPreviewView extends StatelessWidget {
       parts.add('${varies == 1 ? '1 has a price' : '$varies have prices'} that vary by size: the lowest is used '
         '(see "Price varies").');
     }
-    var categories = plan.newCategories.length;
-    if (categories > 0) {
-      parts.add('${AdminFormat.plural(categories, 'new category', 'new categories')} '
-        '(${plan.newCategories.take(5).map((c) => c.title).join(', ')}${categories > 5 ? ', …' : ''}) '
-        '${categories == 1 ? 'is' : 'are'} created when you import.');
+    var newTop = [for (var category in plan.newCategories) if (!category.isSubcategory) category];
+    var newSub = [for (var category in plan.newCategories) if (category.isSubcategory) category];
+    String names(List<CategoryEntity> list) =>
+      '(${list.take(5).map((c) => c.title).join(', ')}${list.length > 5 ? ', …' : ''})';
+    if (newTop.isNotEmpty) {
+      parts.add('${AdminFormat.plural(newTop.length, 'new category', 'new categories')} ${names(newTop)} '
+        '${newTop.length == 1 ? 'is' : 'are'} created when you import.');
+    }
+    if (newSub.isNotEmpty) {
+      parts.add('${AdminFormat.plural(newSub.length, 'new subcategory', 'new subcategories')} ${names(newSub)} '
+        '${newSub.length == 1 ? 'is' : 'are'} created when you import.');
     }
     return parts.join(' ');
   }

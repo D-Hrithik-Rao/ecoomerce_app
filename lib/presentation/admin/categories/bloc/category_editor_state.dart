@@ -4,6 +4,9 @@ const maxCategoryTitleLength = 40;
 class CategoryEditorState {
   final String title;
 
+  /// Parent category id; '' for a top-level category.
+  final String parentId;
+
   /// Image URL (Storage download URL or other http URL) or a legacy Storage
   /// file name from older categories.
   final String image;
@@ -19,6 +22,7 @@ class CategoryEditorState {
   const CategoryEditorState({
     required this.title,
     required this.image,
+    this.parentId = '',
     this.uploading = false,
     this.saving = false,
     this.dirty = false,
@@ -42,6 +46,7 @@ class CategoryEditorState {
   CategoryEditorState copyWith({
     String ? title,
     String ? image,
+    String ? parentId,
     bool ? uploading,
     bool ? saving,
     bool ? dirty,
@@ -50,6 +55,7 @@ class CategoryEditorState {
     return CategoryEditorState(
       title: title ?? this.title,
       image: image ?? this.image,
+      parentId: parentId ?? this.parentId,
       uploading: uploading ?? this.uploading,
       saving: saving ?? this.saving,
       dirty: dirty ?? this.dirty,

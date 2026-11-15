@@ -248,6 +248,8 @@ describe('firestore.rules: the store app\'s client writes (store_writes.json)', 
       await allowed(replay(as(UID.admin), 'importMapping', {}, (w) => {
         w[0].data.trimLeadingZeros = false;
         w[0].data.categoryValues = {};
+        // A Subcategory column (ERP LEVEL3).
+        w[0].data.columns = { ...w[0].data.columns, subcategory: 'LEVEL3' };
         return w;
       }));
       await allowed(getDoc(doc(as(UID.admin), B('Settings/importMapping'))));

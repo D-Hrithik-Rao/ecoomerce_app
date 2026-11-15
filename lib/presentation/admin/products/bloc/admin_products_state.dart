@@ -32,6 +32,16 @@ class AdminProductsLoaded extends AdminProductsState {
     for (var category in categories) category.categoryId: category.title,
   };
 
+  /// "Uniform › Somaiya" for a product with a subcategory, else the
+  /// category's title.
+  String productCategoryTitle(ProductEntity product) {
+    var category = categoryTitle(product.categoryId);
+    var subcategoryId = product.subcategoryId.trim();
+    if (subcategoryId.isEmpty) return category;
+    var subcategory = _categoryTitles[subcategoryId];
+    return subcategory == null ? category : '$category › $subcategory';
+  }
+
   String categoryTitle(String categoryId) {
     if (categoryId.trim().isEmpty) return 'No category';
     var title = _categoryTitles[categoryId];

@@ -154,32 +154,61 @@ class ImportProductsUseCase implements UseCase<Either<String, ProductImportResul
     var repository = sl<AdminProductRepository>();
 
     var needed = {
-      for (var row in rows)
+      for (var row in rows) ...[
         if (ProductImportCategories.isNew(row.draft!.categoryId)) row.draft!.categoryId,
+        if (ProductImportCategories.isNewSub(row.draft!.subcategoryId)) row.draft!.subcategoryId,
+      ],
     };
+    // Categories first, then the subcategories under them.
     var created = <String, CategoryEntity>{};
-    for (var category in plan.newCategories) {
+    var ordered = [
+      for (var category in plan.newCategories) if (!category.isSubcategory) category,
+      for (var category in plan.newCategories) if (category.isSubcategory) category,
+    ];
+    for (var category in ordered) {
       if (!needed.contains(category.categoryId)) continue;
-      var saved = await repository.saveCategory(CategoryDraft(categoryId: null, title: category.title, image: ''));
+      var parentId = category.parentId;
+      if (ProductImportCategories.isNew(parentId)) parentId = created[parentId]?.categoryId ?? '';
+      if (category.isSubcategory && parentId.isEmpty) continue;
+      var saved = await repository.saveCategory(
+        CategoryDraft(categoryId: null, title: category.title, image: '', parentId: parentId));
       String ? error;
       saved.fold((message) => error = message, (value) => created[category.categoryId] = value);
       if (error != null) {
-        return Left('The category "${category.title}" could not be created, so no products were imported. $error');
+        var what = category.isSubcategory ? 'subcategory' : 'category';
+        return Left('The $what "${category.title}" could not be created, so no products were imported. $error');
       }
     }
     if (needed.isNotEmpty) {
       rows = [
         for (var row in rows)
-          if (!ProductImportCategories.isNew(row.draft!.categoryId))
-            row
-          else if (created[row.draft!.categoryId] case var category?)
-            row.withDraft(row.draft!.copyWith(categoryId: category.categoryId)),
+          if (_withCreated(row, created) case var updated?) updated,
       ];
       if (rows.isEmpty) return const Left('There is nothing to import.');
     }
 
     var result = await repository.importProducts(rows, onProgress: params.onProgress);
     return result.map((imported) => imported.withCreatedCategories(created));
+  }
+
+  /// [row] pointing at the categories created for its provisional ids; null
+  /// when one of them was not created.
+  static ProductImportRow ? _withCreated(ProductImportRow row, Map<String, CategoryEntity> created) {
+    var draft = row.draft!;
+    var categoryId = draft.categoryId;
+    var subcategoryId = draft.subcategoryId;
+    if (ProductImportCategories.isNew(categoryId)) {
+      var category = created[categoryId];
+      if (category == null) return null;
+      categoryId = category.categoryId;
+    }
+    if (ProductImportCategories.isNewSub(subcategoryId)) {
+      var subcategory = created[subcategoryId];
+      if (subcategory == null) return null;
+      subcategoryId = subcategory.categoryId;
+    }
+    if (categoryId == draft.categoryId && subcategoryId == draft.subcategoryId) return row;
+    return row.withDraft(draft.copyWith(categoryId: categoryId, subcategoryId: subcategoryId));
   }
 }
 
