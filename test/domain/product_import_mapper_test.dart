@@ -267,9 +267,9 @@ void main() {
       expect(row.sourceRows, [10, 11, 12]);
     });
 
-    test('more than 20 sizes in a group is an error of that product only', () {
+    test('more than 60 sizes in a group is an error of that product only', () {
       var rows = [
-        for (var i = 1; i <= 21; i++) ['TRACK PANT 9', '$i', 'Black', '499', 'Pants', 'Boys'],
+        for (var i = 1; i <= 61; i++) ['TRACK PANT 9', '$i', 'Black', '499', 'Pants', 'Boys'],
         ['TRACK PANT 10', 'M', 'Black', '499', 'Pants', 'Boys'],
       ];
       var table = tableOf(['Style', 'Size', 'Color', 'MRP', 'Category', 'For'], rows);
@@ -283,7 +283,7 @@ void main() {
       );
       expect(plan.invalidCount, 1);
       expect(plan.createCount, 1);
-      expect(rowOf(plan, 'TRACK-PANT-9').errors.single.message, 'Use at most 20 sizes. This row has 21.');
+      expect(rowOf(plan, 'TRACK-PANT-9').errors.single.message, 'Use at most 60 sizes. This row has 61.');
     });
 
     test('a row without a grouping value is a product of its own; empty colors take the fixed value', () {

@@ -25,7 +25,7 @@ class ProductDraftValidator {
   static const maxTitleLength = 120;
   static const maxDescriptionLength = 2000;
   static const maxImages = 8;
-  static const maxSizes = 20;
+  static const maxSizes = 60;
   static const maxSizeLength = 32;
   static const maxColors = 8;
   static const maxColorNameLength = 64;

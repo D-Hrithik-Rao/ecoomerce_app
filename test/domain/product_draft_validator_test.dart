@@ -92,9 +92,9 @@ void main() {
     expectOnly(valid().copyWith(sizes: const []), ProductDraftValidator.fieldSizes, 'Add at least one size.');
     expectOnly(valid().copyWith(sizes: const [' ']), ProductDraftValidator.fieldSizes, 'Add at least one size.');
     expectOnly(valid().copyWith(sizes: const ['S', '']), ProductDraftValidator.fieldSizes, 'Sizes cannot be empty.');
-    expectOnly(valid().copyWith(sizes: List.generate(21, (i) => 'S$i')), ProductDraftValidator.fieldSizes, 'Use at most 20 sizes.');
+    expectOnly(valid().copyWith(sizes: List.generate(61, (i) => 'S$i')), ProductDraftValidator.fieldSizes, 'Use at most 60 sizes.');
     expectOnly(valid().copyWith(sizes: ['x' * 33]), ProductDraftValidator.fieldSizes, 'Keep each size under 32 characters.');
-    expect(errorsOf(valid().copyWith(sizes: List.generate(20, (i) => 'S$i'))), isEmpty);
+    expect(errorsOf(valid().copyWith(sizes: List.generate(60, (i) => 'S$i'))), isEmpty);
   });
 
   test('colors', () {

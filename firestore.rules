@@ -512,7 +512,7 @@ service cloud.firestore {
     // resulting document.
     // Firestore evaluates at most 1000 expressions per request, so these checks
     // are kept to what protects the app (the emulator tests include a product
-    // with the maximum of 8 colors, 20 sizes, 8 images and an SKU, and batched
+    // with the maximum of 8 colors, 60 sizes, 8 images and an SKU, and batched
     // writes of such products as the bulk upload sends them).
 
     // One color: {title, rgb: [red, green, blue]}. The app requires a text
@@ -582,7 +582,7 @@ service cloud.firestore {
         && d.createdDate is timestamp
         && d.images is list
         && (d.images.size() == 0 || validStrings(d.images, 8, 16384))   // 0 to 8 image URLs
-        && validStrings(d.sizes, 20, 1280)                       // 1 to 20 sizes, e.g. 'S', 'M', 'XL'
+        && validStrings(d.sizes, 60, 1920)                       // 1 to 60 sizes, e.g. 'S', 'M', 'XL'
         && validColors(d.colors)
         && (d.get('stock', null) == null || (d.stock is int && d.stock >= 0))
         && d.get('archived', false) is bool

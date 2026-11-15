@@ -216,7 +216,7 @@ export function productMap(productId, overrides = {}) {
 
 /**
  * The largest product the admin app can save: a 120-character title, 8 colors
- * with 64-character names, 20 sizes of 32 characters, 8 image links of 2048
+ * with 64-character names, 60 sizes of 32 characters, 8 image links of 2048
  * characters (the bulk upload's limit; 16384 in total, the rules' cap), a
  * 2000-character description and a 64-character SKU. About 20 KB on the wire.
  */
@@ -224,7 +224,7 @@ export function largestProduct(productId, overrides = {}) {
   return productMap(productId, {
     title: 'T'.repeat(120),
     colors: Array.from({ length: 8 }, (_, i) => ({ title: `Color ${i} `.padEnd(64, 'x'), rgb: [i * 30, 255 - i * 30, 128] })),
-    sizes: Array.from({ length: 20 }, (_, i) => `Size ${i} `.padEnd(32, 's')),
+    sizes: Array.from({ length: 60 }, (_, i) => `Size ${i} `.padEnd(32, 's')),
     images: Array.from({ length: 8 }, (_, i) => `https://picsum.photos/seed/big${i}/600/600?q=`.padEnd(2048, 'q')),
     description: 'd'.repeat(2000),
     stock: 1000,

@@ -679,8 +679,8 @@ void main() {
       expect(planOne({'Sizes': '28'}).row.draft!.sizes, ['28']);
       expectInvalid(planOne({'Sizes': ', ;'}).row, ProductImportField.sizes,
         'Sizes ", ;" has no sizes. Enter sizes separated by commas, e.g. S, M, L.');
-      var many = [for (var i = 1; i <= 21; i++) 'S$i'].join(', ');
-      expectInvalid(planOne({'Sizes': many}).row, ProductImportField.sizes, 'Use at most 20 sizes. This row has 21.');
+      var many = [for (var i = 1; i <= 61; i++) 'S$i'].join(', ');
+      expectInvalid(planOne({'Sizes': many}).row, ProductImportField.sizes, 'Use at most 60 sizes. This row has 61.');
     });
 
     test('colors: known names, hex codes and their canonical spelling', () {

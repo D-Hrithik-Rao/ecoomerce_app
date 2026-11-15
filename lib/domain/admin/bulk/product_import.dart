@@ -237,7 +237,7 @@ class ProductImportColumns {
       field: ProductImportField.sizes,
       header: 'Sizes',
       required: true,
-      help: 'Sizes separated by commas (up to 20).',
+      help: 'Sizes separated by commas (up to 60).',
       example: 'S, M, L, XL',
       aliases: ['size', 'availablesizes'],
     ),

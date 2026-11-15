@@ -910,7 +910,7 @@ describe('firestore.rules (Babli store, business paths)', function () {
       }));
     });
 
-    it('allows the largest product the admin app can save (8 colors, 20 sizes, 8 long image links, SKU) and partial updates of it', async function () {
+    it('allows the largest product the admin app can save (8 colors, 60 sizes, 8 long image links, SKU) and partial updates of it', async function () {
       // Guards Firestore's limit of 1000 evaluated expressions per request.
       await allowed(setDoc(productRef(db.admin, 'bigp'), { ...largestProduct('bigp'), ...stamp() }));
       await allowed(updateDoc(productRef(db.admin, 'bigp'), { archived: true, ...stamp() }));
@@ -1107,6 +1107,7 @@ describe('firestore.rules (Babli store, business paths)', function () {
       ['sizes []', { sizes: [] }],
       ['an empty size', { sizes: ['S', ''] }],
       ['a first size that is not text', { sizes: [5, 'S'] }],
+      ['more than 60 sizes', { sizes: Array.from({ length: 61 }, (_, i) => `S${i}`) }],
       ['createdDate as a string', { createdDate: '2026-10-04T10:00:00Z' }],
       ['discountedPrice >= price', { price: 999, discountedPrice: 999 }],
       ['price 0', { price: 0, discountedPrice: 0 }],
