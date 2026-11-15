@@ -1,7 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Modify this file to customize your launch splash screen -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:drawable="@android:color/white" />
+    <!-- The splash artwork's navy (AppImages.splashBackground), so the
+         screen does not flash white before the app starts. -->
+    <item>
+        <color android:color="#182C4D" />
+    </item>
 
     <!-- You can insert your own image assets here -->
     <!-- <item>

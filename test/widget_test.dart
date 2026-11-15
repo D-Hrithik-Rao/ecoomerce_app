@@ -56,6 +56,8 @@ void main() {
     await tester.pumpWidget(MyApp(themePreferences: preferences));
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.text('© 2026 ShopKit Pvt Ltd · Powered by ShopKit'), findsOneWidget);
+    // The full-screen splash artwork.
+    expect(find.byKey(const Key('splash-image')), findsOneWidget);
 
     await tester.pump(const Duration(seconds: 3));
     await settle(tester);
