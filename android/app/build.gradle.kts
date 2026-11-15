@@ -12,9 +12,9 @@ plugins {
 
 // Per-business builds (tool/build_business) pass these as Gradle properties,
 // e.g. ORG_GRADLE_PROJECT_appId=com.example.shop. Without them the app is
-// built exactly as before: com.hr.com, "Babli Fashions".
+// built as the Babli store: com.hr.com, launcher name "Shopic App".
 val appId = (project.findProperty("appId") as String?)?.takeIf { it.isNotBlank() } ?: "com.hr.com"
-val appName = (project.findProperty("appName") as String?)?.takeIf { it.isNotBlank() } ?: "Babli Fashions"
+val appName = (project.findProperty("appName") as String?)?.takeIf { it.isNotBlank() } ?: "Shopic App"
 
 // Release signing with the Play upload key from android/key.properties
 // (ignored by git; keys storePassword, keyPassword, keyAlias, storeFile, see

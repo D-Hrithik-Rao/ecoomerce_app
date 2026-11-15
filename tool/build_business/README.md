@@ -38,7 +38,7 @@ One codebase builds every business's branded store app and the Super Admin app.
 
    `tenantId` is trimmed, and must be letters, digits and `-` (as Identity Platform makes them). The config may be saved with or without a UTF-8 BOM.
 
-A plain `flutter build apk` (no properties) still builds Babli exactly as before: `com.hr.com`, "Babli Fashions", `BUSINESS_ID=babli`, `TENANT_ID=''`.
+A plain `flutter build apk` (no properties) builds Babli: `com.hr.com`, launcher name "Shopic App", `BUSINESS_ID=babli`, `TENANT_ID=''`.
 
 ## Super Admin app
 
