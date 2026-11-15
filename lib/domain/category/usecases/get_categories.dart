@@ -11,3 +11,12 @@ class GetCategoriesUseCase implements UseCase<Either,dynamic> {
   }
 
 }
+/// The home's featured categories section (`FeaturedCategoriesEntity`).
+class GetFeaturedCategoriesUseCase implements UseCase<Either,dynamic> {
+
+  @override
+  Future<Either> call({dynamic params}) async {
+    return await sl<CategoryRepository>().getFeaturedCategories();
+  }
+
+}

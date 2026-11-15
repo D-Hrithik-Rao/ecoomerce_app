@@ -5,6 +5,7 @@ import '../entities/amc.dart';
 import '../entities/branding.dart';
 import '../entities/integration.dart';
 import '../entities/store_settings.dart';
+import '../../category/entity/featured_categories.dart';
 
 /// Platform and business branding, and the store's lock state. Never fails:
 /// unreadable documents give the defaults.
@@ -43,4 +44,10 @@ abstract class AdminSettingsRepository {
   Future<Either<String, IntegrationEntity>> saveIntegration(IntegrationEntity integration);
 
   Future<Either<String, AmcOverview>> getAmc();
+
+  /// The home's featured categories section (`Settings/home`).
+  Future<Either<String, FeaturedCategoriesEntity>> getFeaturedCategories();
+
+  /// Writes `Settings/home` (no audit entry).
+  Future<Either<String, FeaturedCategoriesEntity>> saveFeaturedCategories(FeaturedCategoriesEntity settings);
 }

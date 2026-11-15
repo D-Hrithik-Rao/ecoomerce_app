@@ -30,6 +30,7 @@ void registerCatalogDependencies() {
   sl.registerLazySingleton<BannerRepository>(() => BannerRepositoryImpl(paths: registeredPaths()));
 
   sl.registerSingleton<GetCategoriesUseCase>(GetCategoriesUseCase());
+  sl.registerSingleton<GetFeaturedCategoriesUseCase>(GetFeaturedCategoriesUseCase());
   sl.registerSingleton<GetBannersUseCase>(GetBannersUseCase());
   sl.registerSingleton<GetTopSellingUseCase>(GetTopSellingUseCase());
   sl.registerSingleton<GetNewInUseCase>(GetNewInUseCase());

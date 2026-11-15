@@ -39,7 +39,8 @@ rules_version = '2';
 //
 //  WHO IS WHO
 //  - Visitor:     not signed in. Can browse a business's catalog, banners,
-//                 public profile and store settings (Settings/store; the
+//                 public profile, store settings and home section
+//                 (Settings/store, Settings/home; the
 //                 bulk upload's Settings/importMapping is admins only), the
 //                 platform branding and the age ranges.
 //  - Tenant:      every business has an Identity Platform tenant
@@ -766,6 +767,23 @@ service cloud.firestore {
         && stampedByAdmin(d);
     }
 
+    // Settings/home: the store home's featured categories section (e.g.
+    // "Shop by School"): its title, whether it shows, and the ids of the
+    // categories it lists in order (top-level or subcategories; none: the
+    // top-level categories). Public like Settings/store; written by the
+    // business's admins without an AuditLog entry (no fee or payment).
+    function validHomeSettings() {
+      let d = request.resource.data;
+      let ids = d.featuredCategoryIds;
+      return d.keys().hasAll(['featuredTitle', 'featuredVisible', 'featuredCategoryIds', 'updatedAt', 'updatedBy'])
+        && d.keys().hasOnly(['featuredTitle', 'featuredVisible', 'featuredCategoryIds', 'updatedAt', 'updatedBy'])
+        && text(d.featuredTitle, 0, 60)
+        && d.featuredVisible is bool
+        && ids is list && ids.size() <= 30
+        && (ids.size() == 0 || validStrings(ids, 30, 3840))
+        && stampedByAdmin(d);
+    }
+
     // Settings/importMapping: the bulk upload's saved column matching for the
     // business's ERP export (ProductImportMapping.toMap in the app), so the
     // next file with the same layout imports in one tap. Written and read by
@@ -1300,14 +1318,17 @@ service cloud.firestore {
       }
 
       match /Settings/{settingsId} {
-        allow read: if settingsId == 'store';
+        allow read: if settingsId == 'store' || settingsId == 'home';
         allow get: if settingsId == 'importMapping' && isAdmin(bid);
         allow create, update: if (settingsId == 'store'
             && validStoreSettings()
             && (adminCanWrite(bid) || isSuperAdmin()))
           || (settingsId == 'importMapping'
             && adminCanWrite(bid)
-            && validImportMapping());
+            && validImportMapping())
+          || (settingsId == 'home'
+            && adminCanWrite(bid)
+            && validHomeSettings());
         allow delete: if false;
       }
 

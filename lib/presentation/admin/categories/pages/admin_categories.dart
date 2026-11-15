@@ -16,6 +16,7 @@ import '../bloc/admin_categories_cubit.dart';
 import '../bloc/admin_categories_state.dart';
 import '../widgets/category_card.dart';
 import 'admin_category_editor.dart';
+import 'admin_featured_categories.dart';
 import '../../banners/pages/admin_banners.dart';
 
 /// Admin Categories section: the existing `Categories` collection, with the
@@ -72,6 +73,10 @@ class _AdminCategoriesViewState extends State<_AdminCategoriesView> {
 
   void _openBanners() {
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AdminBannersPage()));
+  }
+
+  void _openHomeSection(List<CategoryEntity> categories) {
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => AdminFeaturedCategoriesPage(categories: categories)));
   }
 
   Future<void> _delete(CategoryEntity category, AdminCategoriesLoaded state) async {
@@ -217,6 +222,17 @@ class _AdminCategoriesViewState extends State<_AdminCategoriesView> {
               subtitle: const Text("Promotions at the top of the store's home screen"),
               trailing: const Icon(Icons.chevron_right_rounded),
               onTap: _openBanners,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Card(
+            child: ListTile(
+              key: const Key('open-home-section'),
+              leading: const Icon(Icons.storefront_outlined),
+              title: const Text('Home section (e.g. Shop by School)'),
+              subtitle: const Text('Choose the categories shown as logo cards on the home screen'),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () => _openHomeSection(state.categories),
             ),
           ),
           const SizedBox(height: 12),

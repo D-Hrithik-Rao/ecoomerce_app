@@ -150,7 +150,7 @@ describe('firestore.rules: the store app\'s client writes (store_writes.json)', 
 
   it('covers every scenario of the fixture', function () {
     assert.deepEqual(Object.keys(STORE.scenarios).sort(), [
-      'adminRemoval', 'cartAdd', 'favoriteAdd', 'importMapping', 'integrationSave', 'orderCancel', 'orderConfirm',
+      'adminRemoval', 'cartAdd', 'favoriteAdd', 'homeSettings', 'importMapping', 'integrationSave', 'orderCancel', 'orderConfirm',
       'orderCreate', 'productCreate', 'productUpdate', 'signup', 'storeSettings', 'userStatus',
     ]);
   });
@@ -301,6 +301,49 @@ describe('firestore.rules: the store app\'s client writes (store_writes.json)', 
     ]) {
       it(`the column matching is refused with ${name}`, async function () {
         await denied(replay(as(UID.admin), 'importMapping', {}, (w) => {
+          tamper(w[0].data);
+          return w;
+        }));
+      });
+    }
+
+    it('saves the home section (Settings/home), public to read, without an audit entry', async function () {
+      await allowed(replay(as(UID.admin), 'homeSettings'));
+      const saved = await read(B('Settings/home'));
+      assert.equal(saved.featuredTitle, 'Shop by School');
+      assert.deepEqual(saved.featuredCategoryIds, ['somaiya', 'cnms']);
+      // Hidden, default title, no categories chosen.
+      await allowed(replay(as(UID.admin), 'homeSettings', {}, (w) => {
+        Object.assign(w[0].data, { featuredTitle: '', featuredVisible: false, featuredCategoryIds: [] });
+        return w;
+      }));
+      await allowed(getDoc(doc(testEnv.unauthenticatedContext().firestore(), B('Settings/home'))));
+      await allowed(getDoc(doc(as(UID.alice), B('Settings/home'))));
+    });
+
+    it('shoppers can not write the home section, and it follows the lock', async function () {
+      await denied(replay(as(UID.alice), 'homeSettings', {}, (w) => {
+        w[0].data.updatedBy = UID.alice;
+        return w;
+      }));
+      await asRoot((root) => updateDoc(doc(root, 'Businesses/babli'), { status: 'locked', lockMode: 'admin', lockReason: 'AMC unpaid' }));
+      await denied(replay(as(UID.admin), 'homeSettings'));
+    });
+
+    for (const [name, tamper] of [
+      ['an unknown key', (d) => { d.notes = 'x'; }],
+      ['no stamp', (d) => { delete d.updatedAt; }],
+      ['a stamp of another user', (d) => { d.updatedBy = UID.admin2; }],
+      ['no title', (d) => { delete d.featuredTitle; }],
+      ['a title longer than 60 characters', (d) => { d.featuredTitle = 'x'.repeat(61); }],
+      ['visibility as text', (d) => { d.featuredVisible = 'yes'; }],
+      ['categories as text', (d) => { d.featuredCategoryIds = 'somaiya'; }],
+      ['more than 30 categories', (d) => { d.featuredCategoryIds = Array.from({ length: 31 }, (_, i) => `c${i}`); }],
+      ['an empty category id', (d) => { d.featuredCategoryIds = ['somaiya', '']; }],
+      ['a category id that is not text', (d) => { d.featuredCategoryIds = [7]; }],
+    ]) {
+      it(`the home section is refused with ${name}`, async function () {
+        await denied(replay(as(UID.admin), 'homeSettings', {}, (w) => {
           tamper(w[0].data);
           return w;
         }));

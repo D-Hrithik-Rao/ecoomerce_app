@@ -49,7 +49,7 @@ The exceptions: `PlatformAdmins` is tool-only; `Tenants/{tenantId}` is written b
   4. **Write an `AuditLog` entry** (`admin.activate`, allowed only in this batch).
 - Before the batch the store app checks the key (exists, unused, not expired, bound email), that the store is not locked and that the account is not a Super Admin; only then does it write the account's signup `Users` profile if it is missing, so a refused activation leaves no profile behind.
 - A bound key: the app sends the verification email, and commits the batch only after `user.reload()` and `getIdToken(true)` show `emailVerified == true` (the rules check the token's `email_verified`).
-- The shared fixture `test/fixtures/rules/admin_key_activation_batch.json` pins the exact batch; the Dart test and the rules emulator tests both use it. Likewise `test/fixtures/rules/store_writes.json` pins the store app's other client writes (signup, cart, favourites, COD order, products, order stages, account status, settings and integration saves with their audit entries, the bulk upload's column matching `Settings/importMapping`, admin removal): `test/data/store_write_contract_test.dart` checks the Dart code writes exactly those documents and `firebase_tests/test/firestore.store.test.mjs` replays them against the rules.
+- The shared fixture `test/fixtures/rules/admin_key_activation_batch.json` pins the exact batch; the Dart test and the rules emulator tests both use it. Likewise `test/fixtures/rules/store_writes.json` pins the store app's other client writes (signup, cart, favourites, COD order, products, order stages, account status, settings and integration saves with their audit entries, the bulk upload's column matching `Settings/importMapping`, the home section `Settings/home`, admin removal): `test/data/store_write_contract_test.dart` checks the Dart code writes exactly those documents and `firebase_tests/test/firestore.store.test.mjs` replays them against the rules.
 - 80-bit keys make guessing infeasible, so no rate limit is needed.
 
 **Removing an admin.** The Super Admin sets the user's `role` to `''` and `Admins/{uid}.status = 'removed'`. The rules allow the Super Admin to change only those fields, and only for a user who has an `Admins` doc. The change takes effect immediately.
@@ -73,7 +73,7 @@ The exceptions: `PlatformAdmins` is tool-only; `Tenants/{tenantId}` is written b
 
 **Shopper accounts.** Admins set `accountStatus` (`active`, `restricted`, `disabled`) through the rules, as the existing fallback already does. Disabling or deleting at the Auth level needs `FUNCTIONS_ENABLED`.
 
-**Audit.** Client-written, append-only `AuditLog` and `PlatformAuditLog` entries, validated by the rules (no update or delete). Super Admin entries for every Super Admin action. Admins write an entry only inside the batch of the change it records: key activation (`admin.activate`), store settings saves (`settings.store.update`) and integration saves (`integration.update`); a new admin action needs a rules change. Product saves, bulk imports and the bulk upload's `Settings/importMapping` write no entry.
+**Audit.** Client-written, append-only `AuditLog` and `PlatformAuditLog` entries, validated by the rules (no update or delete). Super Admin entries for every Super Admin action. Admins write an entry only inside the batch of the change it records: key activation (`admin.activate`), store settings saves (`settings.store.update`) and integration saves (`integration.update`); a new admin action needs a rules change. Product saves, bulk imports, the bulk upload's `Settings/importMapping` and the home section `Settings/home` write no entry.
 
 **Images.** Cloudinary only, in folder `businesses/{bid}/…`. `storage.rules` is updated but unused on Spark.
 
@@ -92,7 +92,7 @@ The exceptions: `PlatformAdmins` is tool-only; `Tenants/{tenantId}` is written b
 ## 0.1 Contracts enforced by the committed rules (Stage 2): client code MUST match these exactly
 
 **Stamps**
-- Business, Public/profile, Settings/store, Settings/importMapping, Integrations, AmcPeriods, PlatformSettings/* and IntegrationCatalog writes need `updatedAt: serverTimestamp()` and `updatedBy: <own uid>`.
+- Business, Public/profile, Settings/store, Settings/home, Settings/importMapping, Integrations, AmcPeriods, PlatformSettings/* and IntegrationCatalog writes need `updatedAt: serverTimestamp()` and `updatedBy: <own uid>`.
 - New records need `createdAt` and `createdBy` the same way.
 
 **Order create: exactly 14 keys**

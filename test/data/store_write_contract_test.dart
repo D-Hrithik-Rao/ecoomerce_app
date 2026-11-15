@@ -20,6 +20,7 @@ import 'package:babli_fashion/domain/admin/entities/product_draft.dart';
 import 'package:babli_fashion/domain/auth/entity/account_status.dart';
 import 'package:babli_fashion/domain/business/entities/integration.dart';
 import 'package:babli_fashion/domain/business/entities/store_settings.dart';
+import 'package:babli_fashion/domain/category/entity/featured_categories.dart';
 import 'package:babli_fashion/domain/order/entities/order_stage.dart';
 import 'package:babli_fashion/domain/order/entities/product_ordered.dart';
 import 'package:babli_fashion/domain/order/order_fees.dart';
@@ -406,6 +407,19 @@ void main() {
       expect(loaded.source(ProductImportField.category), const ImportFieldSource(column: 'LEVEL2', value: 'men'));
     });
 
+    test('saving the home section writes Settings/home only', () async {
+      var repository = AdminSettingsRepositoryImpl(firestore: db, auth: signedIn('admin1'));
+      var auditBefore = (await db.collection('Businesses/babli/AuditLog').get()).docs.length;
+      await expectScenario('homeSettings', () async {
+        right(await repository.saveFeaturedCategories(
+          const FeaturedCategoriesEntity(title: ' Shop by School ', categoryIds: ['somaiya', 'cnms'])));
+      });
+      expect((await db.collection('Businesses/babli/AuditLog').get()).docs, hasLength(auditBefore));
+      var loaded = right(await repository.getFeaturedCategories());
+      expect(loaded.displayTitle, 'Shop by School');
+      expect(loaded.categoryIds, ['somaiya', 'cnms']);
+    });
+
     test('saving COD writes the integration and its audit entry in one batch', () async {
       await db.doc('Businesses/babli/Integrations/cod').set({
         'providerId': 'cod', 'allowed': true, 'keysManagedBy': 'admin', 'enabled': false,
@@ -443,7 +457,7 @@ void main() {
   test('every fixture scenario is checked here', () {
     expect(scenarios.keys.toSet(), {
       'signup', 'cartAdd', 'favoriteAdd', 'orderCreate', 'productCreate', 'productUpdate', 'orderConfirm',
-      'orderCancel', 'userStatus', 'storeSettings', 'integrationSave', 'importMapping', 'adminRemoval',
+      'orderCancel', 'userStatus', 'storeSettings', 'integrationSave', 'importMapping', 'homeSettings', 'adminRemoval',
     });
   });
 }

@@ -767,3 +767,12 @@ This was a presentation-only change. Firebase, data models, cart and checkout ca
 - **Rules:** `validCategory` allows `parentId` (text, not its own id), `validProduct` allows `subcategoryId` (text, not equal to `categoryId`), and `validImportColumns` allows a `subcategory` column. **Deploy `firestore.rules`** before using subcategories.
 - **Also in this update:** a product can have up to 60 sizes (was 20); rules and app changed together.
 - **Tests:** new `test/domain/product_subcategory_test.dart`, `test/theme/subcategories_test.dart`, `test/admin/presentation/subcategory_admin_test.dart`, and repository tests for parents, product moves and delete guards. Rules emulator tests cover `parentId` and `subcategoryId`.
+
+## 15. Home "Shop by …" section (added 2026-11-15)
+
+- **Store home:** a featured categories section between Categories and Top Selling: logo cards (category image shown whole, name below) in a horizontal row. A tap opens the category; a subcategory opens its category with that subcategory's chip selected. The home's Categories row now opens a category on tap too (it did nothing before). Both share one categories read.
+- **Admin → Categories → Home section:** title (e.g. "Shop by School"; empty shows "Shop by Category"), show/hide, and the categories to list — top-level categories or subcategories, shown as "Parent › Sub" — in order (move up/down, remove), at most 30. None chosen: the section lists all top-level categories. Deleted categories are skipped in the store and marked "(deleted)" in the editor.
+- **Data:** `Businesses/{bid}/Settings/home` = `{featuredTitle, featuredVisible, featuredCategoryIds, updatedAt, updatedBy}`, public to read, written by the business's admins (lock applies), no AuditLog entry. When it is missing or can't be read the store shows the default section.
+- **Rules:** `validHomeSettings()` (exact keys, title ≤ 60, bool, ≤ 30 non-empty ids, stamped); read allowed for `Settings/home`. Fixture scenario `homeSettings` in `test/fixtures/rules/store_writes.json`, checked by the Dart contract test and replayed in the emulator with tamper cases.
+- **Deploy:** `firestore.rules` must be deployed before admins can save the section (until then saving fails with permission-denied and the store shows the default section).
+- **Tests:** `test/theme/featured_categories_test.dart`, `test/admin/presentation/featured_categories_admin_test.dart`, contract test, rules tests.

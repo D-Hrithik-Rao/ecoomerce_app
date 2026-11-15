@@ -6,6 +6,9 @@ import '../../../core/firestore/firestore_paths.dart';
 abstract class CategoryFirebaseService {
 
   Future<Either> getCategories();
+
+  /// `Settings/home`'s data, or null when it does not exist.
+  Future<Either> getHomeSettings();
 }
 
 class CategoryFirebaseServiceImpl extends CategoryFirebaseService {
@@ -32,6 +35,16 @@ class CategoryFirebaseServiceImpl extends CategoryFirebaseService {
       return const Left(
         'Please try again'
       );
+    }
+  }
+
+  @override
+  Future<Either> getHomeSettings() async {
+    try {
+      var doc = await _db.doc(_paths.homeSettings).get();
+      return Right(doc.data());
+    } catch (e) {
+      return const Left('Please try again');
     }
   }
 

@@ -250,6 +250,21 @@
         }
       ]
     },
+    "homeSettings": {
+      "actor": "admin admin1 (Categories → Home section: the featured categories, e.g. Shop by School; no audit entry)",
+      "commit": "single",
+      "writes": [
+        {
+          "op": "set",
+          "path": "Businesses/babli/Settings/home",
+          "data": {
+            "featuredTitle": "Shop by School", "featuredVisible": true,
+            "featuredCategoryIds": ["somaiya", "cnms"],
+            "updatedAt": "<serverTimestamp>", "updatedBy": "admin1"
+          }
+        }
+      ]
+    },
     "adminRemoval": {
       "actor": "Super Admin sa1 (project pool) removes admin2",
       "commit": "batch",

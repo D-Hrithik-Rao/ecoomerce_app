@@ -4,37 +4,37 @@ import 'package:babli_fashion/common/helper/navigator/app_navigator.dart';
 import 'package:babli_fashion/common/widgets/ui/app_ui.dart';
 import 'package:babli_fashion/core/configs/theme/theme_extensions.dart';
 import 'package:babli_fashion/presentation/all_categories/pages/all_categories.dart';
+import 'package:babli_fashion/presentation/category_products/pages/category_products.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../common/bloc/categories/categories_display_state.dart';
 import '../../../domain/category/entity/category.dart';
 
+/// The home's row of top-level categories; a tap opens the category. Uses
+/// the [CategoriesDisplayCubit] the home tab provides.
 class Categories extends StatelessWidget {
   const Categories({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return BlocProvider(
-      create: (context) => CategoriesDisplayCubit()..displayCategories(),
-      child: BlocBuilder<CategoriesDisplayCubit,CategoriesDisplayState>(
-        builder: (context, state) {
-          if (state is CategoriesLoading) {
-            return const SectionLoader(height: 110);
-          }
-          if (state is CategoriesLoaded) {
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _seaAll(context),
-                const SizedBox(height: 14, ),
-                _categories(state.categories)
-              ],
-            );
-          }
-          return Container();
-        },
-      ),
+    return BlocBuilder<CategoriesDisplayCubit,CategoriesDisplayState>(
+      builder: (context, state) {
+        if (state is CategoriesLoading) {
+          return const SectionLoader(height: 110);
+        }
+        if (state is CategoriesLoaded) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _seaAll(context),
+              const SizedBox(height: 14, ),
+              _categories(state.categories)
+            ],
+          );
+        }
+        return Container();
+      },
     );
   }
 
@@ -58,34 +58,40 @@ class Categories extends StatelessWidget {
        ),
         itemBuilder: (context,index) {
           var palette = context.palette;
+          var category = categories[index];
           return SizedBox(
             width: 68,
-            child: Column(
-              children: [
-                Container(
-                  height: 60,
-                  width: 60,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: palette.imageBackground,
-                    border: Border.all(color: palette.divider),
-                    image: ImageDisplayHelper.categoryImage(categories[index].image, fit: BoxFit.cover),
+            child: InkWell(
+              key: ValueKey('home-category-${category.categoryId}'),
+              borderRadius: BorderRadius.circular(12),
+              onTap: () => AppNavigator.push(context, CategoryProductsPage(categoryEntity: category)),
+              child: Column(
+                children: [
+                  Container(
+                    height: 60,
+                    width: 60,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: palette.imageBackground,
+                      border: Border.all(color: palette.divider),
+                      image: ImageDisplayHelper.categoryImage(category.image, fit: BoxFit.cover),
+                    ),
+                    child: ImageDisplayHelper.placeholder(context, category.image, size: 24),
                   ),
-                  child: ImageDisplayHelper.placeholder(context, categories[index].image, size: 24),
-                ),
-                const SizedBox(height: 8,),
-                Text(
-                  categories[index].title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontWeight: FontWeight.w500,
-                    fontSize: 12,
-                    color: palette.textEmphasis
-                  ),
-                )
-              ],
+                  const SizedBox(height: 8,),
+                  Text(
+                    category.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w500,
+                      fontSize: 12,
+                      color: palette.textEmphasis
+                    ),
+                  )
+                ],
+              ),
             ),
           );
         },

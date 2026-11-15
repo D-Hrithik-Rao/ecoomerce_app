@@ -26,6 +26,7 @@ import 'package:babli_fashion/domain/business/entities/store_settings.dart';
 import 'package:babli_fashion/domain/business/repository/business_repositories.dart';
 import 'package:babli_fashion/domain/order/entities/checkout_quote.dart';
 import 'package:babli_fashion/domain/category/entity/category.dart';
+import 'package:babli_fashion/domain/category/entity/featured_categories.dart';
 import 'package:babli_fashion/domain/category/repository/category.dart';
 import 'package:babli_fashion/domain/order/entities/order_stage.dart';
 import 'package:babli_fashion/domain/order/repository/order.dart';
@@ -77,8 +78,12 @@ class FakeAuthRepository extends AuthRepository {
 }
 
 class FakeCategoryRepository extends CategoryRepository {
+  FeaturedCategoriesEntity featured = const FeaturedCategoriesEntity();
+
   @override
   Future<Either> getCategories() async => Right(SampleData.categories);
+  @override
+  Future<Either> getFeaturedCategories() async => Right(featured);
 }
 
 class FakeProductRepository extends ProductRepository {
@@ -328,6 +333,19 @@ class FakeAdminSettingsRepository extends AdminSettingsRepository {
   }
   @override
   Future<Either<String, AmcOverview>> getAmc() async => Right(amc);
+
+  FeaturedCategoriesEntity featured = const FeaturedCategoriesEntity();
+  final List<FeaturedCategoriesEntity> savedFeatured = [];
+
+  @override
+  Future<Either<String, FeaturedCategoriesEntity>> getFeaturedCategories() async => Right(featured);
+  @override
+  Future<Either<String, FeaturedCategoriesEntity>> saveFeaturedCategories(FeaturedCategoriesEntity settings) async {
+    if (saveError != null) return Left(saveError!);
+    savedFeatured.add(settings);
+    featured = settings;
+    return Right(settings);
+  }
 }
 
 /// The saved column matching of the business, in memory.

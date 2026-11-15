@@ -7,6 +7,7 @@ import '../../../domain/business/entities/amc.dart';
 import '../../../domain/business/entities/integration.dart';
 import '../../../domain/business/entities/store_settings.dart';
 import '../../../domain/business/repository/business_repositories.dart';
+import '../../../domain/category/entity/featured_categories.dart';
 import '../../../domain/order/order_fees.dart';
 import '../../admin/helpers/admin_errors.dart';
 import '../../admin/source/admin_firebase.dart';
@@ -62,6 +63,30 @@ class AdminSettingsRepositoryImpl extends AdminSettingsRepository {
       });
       await batch.commit();
       return settings;
+    });
+  }
+
+  // ------------------------------------------------------------------- Home
+
+  @override
+  Future<Either<String, FeaturedCategoriesEntity>> getFeaturedCategories() {
+    return guardAdmin(() async {
+      var doc = await _db.doc(_paths.homeSettings).get();
+      return FeaturedCategoriesEntity.fromMap(doc.data());
+    });
+  }
+
+  @override
+  Future<Either<String, FeaturedCategoriesEntity>> saveFeaturedCategories(FeaturedCategoriesEntity settings) {
+    return guardAdmin(() async {
+      var problem = settings.problem;
+      if (problem != null) throw AdminDataException(problem);
+      await _db.doc(_paths.homeSettings).set({
+        ...settings.toMap(),
+        'updatedAt': FieldValue.serverTimestamp(),
+        'updatedBy': _uid,
+      });
+      return settings.copyWith(title: settings.title.trim());
     });
   }
 
