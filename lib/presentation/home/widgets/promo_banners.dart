@@ -3,6 +3,7 @@ import 'package:babli_fashion/core/configs/theme/theme_extensions.dart';
 import 'package:babli_fashion/domain/banner/entity/banner.dart';
 import 'package:babli_fashion/domain/category/entity/category.dart';
 import 'package:babli_fashion/domain/category/usecases/get_categories.dart';
+import 'package:babli_fashion/presentation/all_categories/pages/all_categories.dart';
 import 'package:babli_fashion/presentation/category_products/pages/category_products.dart';
 import 'package:babli_fashion/service_locator.dart';
 import 'package:flutter/material.dart';
@@ -101,10 +102,14 @@ class BannerCard extends StatelessWidget {
 
   const BannerCard({required this.banner, this.interactive = true, super.key});
 
+  /// Opens the banner's category; a banner without one (or whose category
+  /// was deleted) opens all categories, so "Shop Now" always leads somewhere.
   Future<void> _open(BuildContext context) async {
     var categoryId = banner.categoryId.trim();
-    if (categoryId.isEmpty) return;
-    var messenger = ScaffoldMessenger.of(context);
+    if (categoryId.isEmpty) {
+      AppNavigator.push(context, const AllCategoriesPage());
+      return;
+    }
     var result = await sl<GetCategoriesUseCase>().call();
     if (!context.mounted) return;
     CategoryEntity ? category;
@@ -114,10 +119,7 @@ class BannerCard extends StatelessWidget {
       }
     });
     if (category == null) {
-      messenger.showSnackBar(const SnackBar(
-        content: Text("This collection isn't available right now."),
-        behavior: SnackBarBehavior.floating,
-      ));
+      AppNavigator.push(context, const AllCategoriesPage());
       return;
     }
     AppNavigator.push(context, CategoryProductsPage(categoryEntity: category!));
@@ -129,14 +131,14 @@ class BannerCard extends StatelessWidget {
     var radius = BorderRadius.circular(20);
     var card = banner.hasText ? _withText(context) : _imageOnly(context);
     return Semantics(
-      button: interactive && banner.opensCategory,
+      button: interactive,
       label: banner.hasText ? banner.title : 'Promotion',
       child: Material(
         color: palette.primarySoft,
         borderRadius: radius,
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: interactive && banner.opensCategory ? () => _open(context) : null,
+          onTap: interactive ? () => _open(context) : null,
           child: SizedBox(height: PromoBanners.height, width: double.infinity, child: card),
         ),
       ),

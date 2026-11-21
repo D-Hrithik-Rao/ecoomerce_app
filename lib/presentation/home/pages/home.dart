@@ -66,45 +66,116 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  /// A rounded bar floating above the bottom edge; the selected tab sits in
+  /// a pill (lavender in light mode, a glowing primary pill in dark mode).
+  /// Only the look: the same BottomNavigationBar, tabs and taps as before.
   Widget _bottomBar(BuildContext context) {
     var palette = context.palette;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: palette.card,
-        border: Border(top: BorderSide(color: context.isDarkMode ? palette.border : palette.divider)),
+    var dark = context.isDarkMode;
+    var radius = BorderRadius.circular(28);
+    return SafeArea(
+      top: false,
+      minimum: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+        child: DecoratedBox(
+          key: const Key('home-bottom-bar'),
+          decoration: BoxDecoration(
+            color: palette.card,
+            borderRadius: radius,
+            border: Border.all(color: dark ? palette.border.withValues(alpha: 0.7) : palette.divider),
+            boxShadow: [
+              BoxShadow(
+                color: dark ? Colors.black.withValues(alpha: 0.45) : const Color(0x1F2A1650),
+                blurRadius: 24,
+                offset: const Offset(0, 8),
+              ),
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: radius,
+            // The SafeArea above keeps the bar clear of the system bar, so
+            // the bar itself adds no bottom inset inside the pill.
+            child: MediaQuery.removePadding(
+              context: context,
+              removeBottom: true,
+              child: BottomNavigationBar(
+                currentIndex: _index,
+                onTap: _select,
+                type: BottomNavigationBarType.fixed,
+                backgroundColor: Colors.transparent,
+                elevation: 0,
+                selectedFontSize: 12,
+                unselectedFontSize: 12,
+                selectedItemColor: dark ? palette.textEmphasis : palette.primary,
+                unselectedItemColor: palette.textMuted,
+                selectedLabelStyle: const TextStyle(fontFamily: 'CircularStd', fontSize: 12, fontWeight: FontWeight.w700),
+                unselectedLabelStyle: const TextStyle(fontFamily: 'CircularStd', fontSize: 12, fontWeight: FontWeight.w400),
+                items: const [
+                  BottomNavigationBarItem(
+                    icon: _NavIcon(Icons.home_outlined),
+                    activeIcon: _NavIcon(Icons.home_rounded, selected: true),
+                    label: 'Home',
+                  ),
+                  BottomNavigationBarItem(
+                    icon: _NavIcon(Icons.grid_view_outlined),
+                    activeIcon: _NavIcon(Icons.grid_view_rounded, selected: true),
+                    label: 'Categories',
+                  ),
+                  BottomNavigationBarItem(
+                    icon: _NavIcon(Icons.favorite_outline_rounded),
+                    activeIcon: _NavIcon(Icons.favorite_rounded, selected: true),
+                    label: 'Favorites',
+                  ),
+                  BottomNavigationBarItem(
+                    icon: _NavIcon(Icons.person_outline_rounded),
+                    activeIcon: _NavIcon(Icons.person_rounded, selected: true),
+                    label: 'Account',
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
       ),
-      child: BottomNavigationBar(
-        currentIndex: _index,
-        onTap: _select,
-        type: BottomNavigationBarType.fixed,
-        backgroundColor: palette.card,
-        elevation: 0,
-        selectedItemColor: context.isDarkMode ? palette.textEmphasis : palette.primary,
-        unselectedItemColor: palette.textMuted,
-        selectedLabelStyle: const TextStyle(fontFamily: 'CircularStd', fontSize: 12, fontWeight: FontWeight.w700),
-        unselectedLabelStyle: const TextStyle(fontFamily: 'CircularStd', fontSize: 12, fontWeight: FontWeight.w400),
-        items: const [
-          BottomNavigationBarItem(
-            icon: Icon(Icons.home_outlined),
-            activeIcon: Icon(Icons.home_rounded),
-            label: 'Home',
-          ),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.grid_view_outlined),
-            activeIcon: Icon(Icons.grid_view_rounded),
-            label: 'Categories',
-          ),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.favorite_outline_rounded),
-            activeIcon: Icon(Icons.favorite_rounded),
-            label: 'Favorites',
-          ),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.person_outline_rounded),
-            activeIcon: Icon(Icons.person_rounded),
-            label: 'Account',
-          ),
-        ],
+    );
+  }
+}
+
+/// A bottom bar icon. Every icon has the same size, so the tabs stay level;
+/// the selected one gets the pill.
+class _NavIcon extends StatelessWidget {
+  final IconData icon;
+  final bool selected;
+
+  const _NavIcon(this.icon, {this.selected = false});
+
+  @override
+  Widget build(BuildContext context) {
+    var palette = context.palette;
+    var dark = context.isDarkMode;
+    BoxDecoration ? pill;
+    if (selected) {
+      pill = dark
+        ? BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            gradient: LinearGradient(
+              colors: [palette.primary, Color.lerp(palette.primary, Colors.black, 0.25)!],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+            boxShadow: [BoxShadow(color: palette.primary.withValues(alpha: 0.45), blurRadius: 12)],
+          )
+        : BoxDecoration(color: palette.primarySoft, borderRadius: BorderRadius.circular(16));
+    }
+    return Container(
+      margin: const EdgeInsets.only(bottom: 2),
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 4),
+      decoration: pill,
+      child: Icon(
+        icon,
+        size: 24,
+        color: selected ? (dark ? palette.onPrimary : palette.primary) : null,
       ),
     );
   }

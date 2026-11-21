@@ -340,11 +340,13 @@ class _BannerEditorViewState extends State<_BannerEditorView> {
       decoration: InputDecoration(
         labelText: 'Open a category',
         helperText: selected.isNotEmpty && !known
-          ? 'The category this banner opened no longer exists. Pick another one.'
-          : 'Customers who tap the banner see this category\'s products.',
+          ? 'The category this banner opened no longer exists, so it opens all categories. Pick another one.'
+          : selected.isEmpty
+            ? 'Customers who tap the banner see all categories.'
+            : 'Customers who tap the banner see this category\'s products.',
       ),
       items: [
-        const DropdownMenuItem(value: '', child: Text('Nothing (banner is not tappable)')),
+        const DropdownMenuItem(value: '', child: Text('All categories')),
         // Each category followed by its subcategories ("Uniform › Somaiya").
         for (var category in CategoryTree.topLevel(categories)) ...[
           DropdownMenuItem(value: category.categoryId, child: Text(category.title, overflow: TextOverflow.ellipsis)),

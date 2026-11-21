@@ -1,5 +1,7 @@
 import 'package:babli_fashion/domain/admin/repository/admin_repositories.dart';
+import 'package:babli_fashion/domain/banner/entity/banner.dart';
 import 'package:babli_fashion/domain/banner/repository/banner.dart';
+import 'package:babli_fashion/presentation/all_categories/pages/all_categories.dart';
 import 'package:babli_fashion/presentation/admin/banners/pages/admin_banner_editor.dart';
 import 'package:babli_fashion/presentation/admin/banners/pages/admin_banners.dart';
 import 'package:babli_fashion/presentation/category_products/pages/category_products.dart';
@@ -40,6 +42,32 @@ void main() {
     expect(find.byType(BannerCard), findsNothing);
     expect(find.text('Categories'), findsWidgets);
   });
+
+  BannerEntity shopNow(String categoryId) => BannerEntity(
+    bannerId: 'b-$categoryId',
+    title: 'New Season',
+    subtitle: 'Fresh styles',
+    buttonText: 'Shop Now',
+    image: '',
+    categoryId: categoryId,
+    active: true,
+    order: 0,
+  );
+
+  for (var (name, categoryId) in [('no category', ''), ('a deleted category', 'gone')]) {
+    testWidgets('"Shop Now" on a banner with $name opens all categories', (tester) async {
+      (sl<BannerRepository>() as FakeBannerRepository).banners = [shopNow(categoryId)];
+      await pumpScreen(tester, const HomePage(), mode: ThemeMode.light, name: 'customer/home_banner_all_categories');
+
+      await tester.tap(find.text('Shop Now'));
+      await settle(tester);
+      expect(find.byType(AllCategoriesPage), findsOneWidget);
+      expect(find.text('Shop by Categories'), findsOneWidget);
+      // Opened on top of the home screen: back returns there.
+      expect(find.byTooltip('Back'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('admins see every banner and can hide one', (tester) async {
     await pumpScreen(tester, const AdminBannersPage(), mode: ThemeMode.light, name: 'admin/banners_toggle');

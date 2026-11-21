@@ -49,6 +49,20 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('the rounded bottom bar works the same in dark mode', (tester) async {
+    await pumpScreen(tester, const HomePage(), mode: ThemeMode.dark, name: 'customer/home_navigation_dark');
+    expect(find.byKey(const Key('home-bottom-bar')), findsOneWidget);
+
+    await tester.tap(find.text('Favorites'));
+    await settle(tester);
+    expect(currentTab(tester), 2);
+    expect(find.byType(MyFavoritesPage), findsOneWidget);
+    await tester.tap(find.text('Home'));
+    await settle(tester);
+    expect(currentTab(tester), 0);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('back on another tab returns to Home instead of leaving the app', (tester) async {
     await pumpScreen(tester, const HomePage(), mode: ThemeMode.light, name: 'customer/home_navigation_back');
 

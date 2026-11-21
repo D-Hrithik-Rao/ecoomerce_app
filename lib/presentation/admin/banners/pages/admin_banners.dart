@@ -200,7 +200,7 @@ class _AdminBannersViewState extends State<_AdminBannersView> {
                       [
                         'Position ${banner.order}',
                         banner.active ? 'Shown' : 'Hidden',
-                        if (banner.opensCategory) 'Opens a category',
+                        banner.opensCategory ? 'Opens a category' : 'Opens all categories',
                       ].join(' · '),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
