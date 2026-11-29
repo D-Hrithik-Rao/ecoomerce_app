@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:babli_fashion/common/widgets/appbar/app_bar.dart';
 import 'package:babli_fashion/core/configs/theme/theme_extensions.dart';
@@ -8,13 +9,17 @@ import 'package:flutter/foundation.dart' show Uint8List;
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../helpers/try_on_fit.dart';
 import '../helpers/try_on_photo_picker.dart';
+import '../helpers/try_on_pose_detector.dart';
 import '../widgets/checkerboard.dart';
 
 /// "Try it on" (beta): the customer takes or chooses a photo of themselves
-/// and places the product's try-on image (garment only, transparent PNG)
-/// over it: drag to move, pinch to resize and turn. Everything happens on
-/// the phone; the photo is never uploaded or saved by the app.
+/// and the product's try-on image (garment only, transparent PNG) is placed
+/// over it. On phones the shoulders are found on the device (Google ML Kit
+/// pose detection) and the garment is placed on them ("auto-fit"); the
+/// customer can then drag to move, pinch to resize and turn. Everything
+/// happens on the phone: the photo is never uploaded or saved by the app.
 class TryOnPage extends StatefulWidget {
   final ProductEntity product;
 
@@ -24,10 +29,19 @@ class TryOnPage extends StatefulWidget {
   /// Whether "Take a photo" is offered; [tryOnCameraAvailable] when null.
   final bool ? cameraAvailable;
 
+  /// Finds the shoulders; [detectTryOnBody] when null (tests pass a fake).
+  final TryOnPoseDetector ? detectBody;
+
+  /// Whether to look for the shoulders at all; [tryOnAutoFitAvailable]
+  /// (Android and iOS) when null.
+  final bool ? autoFit;
+
   const TryOnPage({
     required this.product,
     this.pickPhoto,
     this.cameraAvailable,
+    this.detectBody,
+    this.autoFit,
     super.key,
   });
 
@@ -35,30 +49,30 @@ class TryOnPage extends StatefulWidget {
   State<TryOnPage> createState() => _TryOnPageState();
 }
 
+enum _Fit { off, finding, found, notFound }
+
 class _TryOnPageState extends State<TryOnPage> {
-  static const _minScale = 0.3;
-  static const _maxScale = 4.0;
-
-  /// The garment's width before resizing, as a share of the photo area.
-  static const _garmentWidth = 0.6;
-
   late final bool _camera = widget.cameraAvailable ?? tryOnCameraAvailable();
+  late final bool _autoFit = widget.autoFit ?? tryOnAutoFitAvailable();
 
-  Uint8List ? _photo;
+  TryOnPhoto ? _photo;
   bool _picking = false;
   bool _garmentFailed = false;
 
-  // Garment placement: offset of its center from the area's center, scale
-  // and rotation (radians). Null offset = the default spot, set once the
-  // area's size is known.
-  Offset ? _offset;
-  double _scale = 1;
-  double _rotation = 0;
+  /// Auto-fit: the photo's size and the shoulders found in it.
+  _Fit _fit = _Fit.off;
+  Size ? _photoSize;
+  TryOnBody ? _body;
 
-  Offset _startOffset = Offset.zero;
-  Offset _startFocal = Offset.zero;
-  double _startScale = 1;
-  double _startRotation = 0;
+  /// The customer's own placement, once they move or resize the garment;
+  /// null = the auto-fit (or starting) placement.
+  TryOnPlacement ? _manual;
+
+  /// Size of the photo area at the last build, for the buttons.
+  Size _area = Size.zero;
+
+  TryOnPlacement _gestureStart = const TryOnPlacement(anchor: Offset.zero, scale: 1, rotation: 0);
+  Offset _gestureFocal = Offset.zero;
 
   String get _garmentUrl => widget.product.tryOnImage.trim();
 
@@ -67,7 +81,7 @@ class _TryOnPageState extends State<TryOnPage> {
   Future<void> _pick(ImageSource source) async {
     if (_picking) return;
     setState(() => _picking = true);
-    Either<String, Uint8List> ? result;
+    Either<String, TryOnPhoto> ? result;
     try {
       result = await (widget.pickPhoto ?? pickTryOnPhoto)(source);
     } catch (_) {
@@ -79,11 +93,55 @@ class _TryOnPageState extends State<TryOnPage> {
       (error) => ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(SnackBar(content: Text(error), behavior: SnackBarBehavior.floating)),
-      (bytes) => setState(() {
-        _photo = bytes;
-        _reset();
-      }),
+      _usePhoto,
     );
+  }
+
+  void _usePhoto(TryOnPhoto photo) {
+    var path = photo.path;
+    var find = _autoFit && path != null;
+    setState(() {
+      _photo = photo;
+      _manual = null;
+      _photoSize = null;
+      _body = null;
+      _fit = find ? _Fit.finding : _Fit.off;
+    });
+    if (find) _findShoulders(photo, path);
+  }
+
+  Future<void> _findShoulders(TryOnPhoto photo, String path) async {
+    Size ? size;
+    TryOnBody ? body;
+    try {
+      size = await _decodedSize(photo.bytes);
+      if (size != null) {
+        var found = await (widget.detectBody ?? detectTryOnBody)(path);
+        body = found == null ? null : TryOnFit.check(found, size);
+      }
+    } catch (_) {
+      body = null;
+    }
+    // A newer photo may have been chosen meanwhile.
+    if (!mounted || !identical(photo, _photo)) return;
+    setState(() {
+      _photoSize = size;
+      _body = body;
+      _fit = body != null ? _Fit.found : _Fit.notFound;
+    });
+  }
+
+  static Future<Size?> _decodedSize(Uint8List bytes) async {
+    try {
+      var codec = await ui.instantiateImageCodec(bytes);
+      var frame = await codec.getNextFrame();
+      var size = Size(frame.image.width.toDouble(), frame.image.height.toDouble());
+      frame.image.dispose();
+      codec.dispose();
+      return size;
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<void> _changePhoto() async {
@@ -113,22 +171,41 @@ class _TryOnPageState extends State<TryOnPage> {
     if (source != null && mounted) await _pick(source);
   }
 
-  void _reset() {
-    _offset = null;
-    _scale = 1;
-    _rotation = 0;
+  /// The placement shown: the customer's own, else on the shoulders found,
+  /// else the starting spot.
+  TryOnPlacement _placement(Size area) {
+    var manual = _manual;
+    if (manual != null) return manual;
+    if (area.isEmpty) return TryOnFit.start(area);
+    var body = _body;
+    var size = _photoSize;
+    if (_fit == _Fit.found && body != null && size != null) {
+      return TryOnFit.place(body: body, image: size, area: area);
+    }
+    return TryOnFit.start(area);
   }
 
-  void _resize(double factor) => setState(() => _scale = (_scale * factor).clamp(_minScale, _maxScale));
+  void _adjust({double scaleBy = 1, double turnBy = 0}) {
+    var current = _placement(_area);
+    setState(() => _manual = TryOnPlacement(
+      anchor: current.anchor,
+      scale: (current.scale * scaleBy).clamp(TryOnFit.minScale, TryOnFit.maxScale).toDouble(),
+      rotation: current.rotation + turnBy,
+    ));
+  }
+
+  /// Back to the shoulders found (or the starting spot).
+  void _reset() => setState(() => _manual = null);
 
   // -------------------------------------------------------------- Build
 
   @override
   Widget build(BuildContext context) {
+    var photo = _photo;
     return Scaffold(
       appBar: const BasicAppbar(title: Text('Try it on')),
-      body: _photo == null ? _intro(context) : _canvas(context, _photo!),
-      bottomNavigationBar: _photo == null ? null : _controls(context),
+      body: photo == null ? _intro(context) : _canvas(context, photo.bytes),
+      bottomNavigationBar: photo == null ? null : _controls(context),
     );
   }
 
@@ -168,7 +245,9 @@ class _TryOnPageState extends State<TryOnPage> {
               const SizedBox(height: 16),
               _step(context, '1', 'Use a photo of yourself facing the camera, standing straight, '
                 'with your arms a little away from your body.'),
-              _step(context, '2', 'Drag the garment onto your body. Pinch to resize and turn it.'),
+              _step(context, '2', _autoFit
+                ? 'The garment is placed on your shoulders. Drag to move it, pinch to resize and turn it.'
+                : 'Drag the garment onto your body. Pinch to resize and turn it.'),
               const SizedBox(height: 8),
               Container(
                 key: const Key('try-on-privacy'),
@@ -256,28 +335,28 @@ class _TryOnPageState extends State<TryOnPage> {
     return LayoutBuilder(
       builder: (context, constraints) {
         var area = constraints.biggest;
-        var offset = _offset ?? Offset(0, -area.height * 0.08);
+        _area = area;
+        var placement = _placement(area);
+        var width = area.width * TryOnFit.startWidth;
         return GestureDetector(
           key: const Key('try-on-canvas'),
           behavior: HitTestBehavior.opaque,
           onScaleStart: (details) {
-            _startOffset = offset;
-            _startFocal = details.focalPoint;
-            _startScale = _scale;
-            _startRotation = _rotation;
+            _gestureStart = _placement(area);
+            _gestureFocal = details.focalPoint;
           },
           onScaleUpdate: (details) => setState(() {
-            // Moving follows the fingers; the garment's center stays inside
-            // the area so it can always be grabbed again.
-            var moved = _startOffset + (details.focalPoint - _startFocal);
-            _offset = Offset(
-              moved.dx.clamp(-area.width / 2, area.width / 2),
-              moved.dy.clamp(-area.height / 2, area.height / 2),
+            // Moving follows the fingers; the collar stays inside the area
+            // so the garment can always be grabbed again.
+            var moved = _gestureStart.anchor + (details.focalPoint - _gestureFocal);
+            var pinch = details.pointerCount > 1;
+            _manual = TryOnPlacement(
+              anchor: Offset(moved.dx.clamp(0, area.width).toDouble(), moved.dy.clamp(0, area.height).toDouble()),
+              scale: pinch
+                ? (_gestureStart.scale * details.scale).clamp(TryOnFit.minScale, TryOnFit.maxScale).toDouble()
+                : _gestureStart.scale,
+              rotation: pinch ? _gestureStart.rotation + details.rotation : _gestureStart.rotation,
             );
-            if (details.pointerCount > 1) {
-              _scale = (_startScale * details.scale).clamp(_minScale, _maxScale);
-              _rotation = _startRotation + details.rotation;
-            }
           }),
           child: Stack(
             clipBehavior: Clip.hardEdge,
@@ -288,21 +367,20 @@ class _TryOnPageState extends State<TryOnPage> {
                   child: Image.memory(photo, key: const Key('try-on-photo'), fit: BoxFit.contain, gaplessPlayback: true),
                 ),
               ),
-              Positioned.fill(
-                child: Center(
-                  child: Transform.translate(
-                    key: const Key('try-on-garment-position'),
-                    offset: offset,
-                    child: Transform.rotate(
-                      angle: _rotation,
-                      child: Transform.scale(
-                        scale: _scale,
-                        child: SizedBox(
-                          width: area.width * _garmentWidth,
-                          child: _garmentImage(context, key: const Key('try-on-garment')),
-                        ),
-                      ),
-                    ),
+              Positioned(
+                key: const Key('try-on-garment-position'),
+                left: placement.anchor.dx - width / 2,
+                top: placement.anchor.dy,
+                width: width,
+                child: Transform.rotate(
+                  key: const Key('try-on-garment-rotation'),
+                  angle: placement.rotation,
+                  alignment: Alignment.topCenter,
+                  child: Transform.scale(
+                    key: const Key('try-on-garment-scale'),
+                    scale: placement.scale,
+                    alignment: Alignment.topCenter,
+                    child: _garmentImage(context, key: const Key('try-on-garment')),
                   ),
                 ),
               ),
@@ -310,21 +388,34 @@ class _TryOnPageState extends State<TryOnPage> {
                 left: 12,
                 right: 12,
                 top: 12,
-                child: Center(
-                  child: _chip(
-                    context,
-                    _garmentFailed
-                      ? 'The garment image could not be loaded. Check your connection and try again.'
-                      : 'Preview only: the real fit may look different.',
-                    error: _garmentFailed,
-                  ),
-                ),
+                child: Center(child: _status(context)),
               ),
             ],
           ),
         );
       },
     );
+  }
+
+  Widget _status(BuildContext context) {
+    if (_garmentFailed) {
+      return _chip(context, 'The garment image could not be loaded. Check your connection and try again.',
+        error: true);
+    }
+    switch (_fit) {
+      case _Fit.finding:
+        return _chip(context, 'Finding your shoulders…', busy: true);
+      case _Fit.found:
+        return _chip(context, _manual == null
+          ? 'Placed on your shoulders. Adjust it if needed.'
+          : 'Preview only: the real fit may look different.');
+      case _Fit.notFound:
+        return _chip(context, _manual == null
+          ? 'Could not find your shoulders. Drag the garment into place.'
+          : 'Preview only: the real fit may look different.');
+      case _Fit.off:
+        return _chip(context, 'Preview only: the real fit may look different.');
+    }
   }
 
   Widget _garmentImage(BuildContext context, {required Key key}) {
@@ -347,24 +438,40 @@ class _TryOnPageState extends State<TryOnPage> {
     );
   }
 
-  Widget _chip(BuildContext context, String text, {bool error = false}) {
-    var palette = context.palette;
+  Widget _chip(BuildContext context, String text, {bool error = false, bool busy = false}) {
     return Container(
+      key: const Key('try-on-status'),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       decoration: BoxDecoration(
-        color: (error ? palette.danger : Colors.black).withValues(alpha: error ? 0.9 : 0.55),
+        color: error ? Colors.red.shade700.withValues(alpha: 0.92) : Colors.black.withValues(alpha: 0.6),
         borderRadius: BorderRadius.circular(100),
       ),
-      child: Text(
-        text,
-        textAlign: TextAlign.center,
-        style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w500),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (busy) ...[
+            const SizedBox(
+              width: 12,
+              height: 12,
+              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+            ),
+            const SizedBox(width: 8),
+          ],
+          Flexible(
+            child: Text(
+              text,
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w500),
+            ),
+          ),
+        ],
       ),
     );
   }
 
   Widget _controls(BuildContext context) {
     var palette = context.palette;
+    var scale = _placement(_area).scale;
     return Container(
       decoration: BoxDecoration(
         color: palette.background,
@@ -386,22 +493,22 @@ class _TryOnPageState extends State<TryOnPage> {
                 children: [
                   IconButton(
                     tooltip: 'Smaller',
-                    onPressed: _scale > _minScale ? () => _resize(1 / 1.1) : null,
+                    onPressed: scale > TryOnFit.minScale ? () => _adjust(scaleBy: 1 / 1.1) : null,
                     icon: const Icon(Icons.zoom_out_rounded),
                   ),
                   IconButton(
                     tooltip: 'Bigger',
-                    onPressed: _scale < _maxScale ? () => _resize(1.1) : null,
+                    onPressed: scale < TryOnFit.maxScale ? () => _adjust(scaleBy: 1.1) : null,
                     icon: const Icon(Icons.zoom_in_rounded),
                   ),
                   IconButton(
                     tooltip: 'Turn',
-                    onPressed: () => setState(() => _rotation += math.pi / 36),
+                    onPressed: () => _adjust(turnBy: math.pi / 36),
                     icon: const Icon(Icons.rotate_right_rounded),
                   ),
                   IconButton(
                     tooltip: 'Reset',
-                    onPressed: () => setState(_reset),
+                    onPressed: _manual == null ? null : _reset,
                     icon: const Icon(Icons.restart_alt_rounded),
                   ),
                   const Spacer(),

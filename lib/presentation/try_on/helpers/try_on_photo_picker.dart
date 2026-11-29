@@ -2,9 +2,18 @@ import 'package:dartz/dartz.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
+/// The customer's photo: its bytes (shown on screen) and, on phones, the
+/// picker's temporary file (read by the on-phone pose detection).
+class TryOnPhoto {
+  final Uint8List bytes;
+  final String ? path;
+
+  const TryOnPhoto({required this.bytes, this.path});
+}
+
 /// Picks the customer's photo for the try-on screen. Returns null when the
 /// customer cancels, a Left message when the camera or library fails.
-typedef TryOnPhotoPicker = Future<Either<String, Uint8List>?> Function(ImageSource source);
+typedef TryOnPhotoPicker = Future<Either<String, TryOnPhoto>?> Function(ImageSource source);
 
 /// Whether this device can take a photo with the image picker (phones can;
 /// desktop builds only choose files).
@@ -18,7 +27,7 @@ bool tryOnCameraAvailable() {
 
 /// The photo stays in memory on this screen: it is never uploaded or saved
 /// by the app.
-Future<Either<String, Uint8List>?> pickTryOnPhoto(ImageSource source) async {
+Future<Either<String, TryOnPhoto>?> pickTryOnPhoto(ImageSource source) async {
   var camera = source == ImageSource.camera;
   try {
     var file = await ImagePicker().pickImage(
@@ -30,7 +39,8 @@ Future<Either<String, Uint8List>?> pickTryOnPhoto(ImageSource source) async {
     if (file == null) return null;
     var bytes = await file.readAsBytes();
     if (bytes.isEmpty) return const Left('The photo is empty. Choose another one.');
-    return Right(bytes);
+    var path = file.path.trim();
+    return Right(TryOnPhoto(bytes: bytes, path: path.isEmpty ? null : path));
   } on PlatformException catch (e) {
     var code = e.code.toLowerCase();
     if (code.contains('denied') || code.contains('access')) {
