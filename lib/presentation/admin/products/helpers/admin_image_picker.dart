@@ -18,12 +18,15 @@ class PickedImage {
 /// `imageQuality` re-encodes photos to JPEG and `maxWidth` keeps them small:
 /// Storage only accepts JPEG, PNG, WebP or GIF images under 5 MB, and the
 /// upload use cases report anything else as a Left message.
-Future<Either<String, PickedImage>?> pickAdminImage() async {
+///
+/// [keepOriginal] returns the file as it is (no resizing or re-encoding), so
+/// a PNG keeps its transparent background: for the try-on image.
+Future<Either<String, PickedImage>?> pickAdminImage({bool keepOriginal = false}) async {
   try {
     var file = await ImagePicker().pickImage(
       source: ImageSource.gallery,
-      maxWidth: 1600,
-      imageQuality: 85,
+      maxWidth: keepOriginal ? null : 1600,
+      imageQuality: keepOriginal ? null : 85,
       requestFullMetadata: false,
     );
     if (file == null) return null;

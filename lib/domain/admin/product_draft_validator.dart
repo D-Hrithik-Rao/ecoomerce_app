@@ -20,6 +20,7 @@ class ProductDraftValidator {
   static const fieldStock = 'stock';
   static const fieldDescription = 'description';
   static const fieldSku = 'sku';
+  static const fieldTryOnImage = 'tryOnImage';
 
   // Limits match firestore.rules (validProduct).
   static const maxTitleLength = 120;
@@ -31,6 +32,20 @@ class ProductDraftValidator {
   static const maxColorNameLength = 64;
   static const maxPrice = 10000000;
   static const maxSkuLength = 64;
+  static const maxImageUrlLength = 2048;
+
+  /// '' (no try-on image) or an https link without spaces, like the rules
+  /// (urlOrEmpty) accept.
+  static String ? tryOnImageError(String url) {
+    var link = url.trim();
+    if (link.isEmpty) return null;
+    if (link.length > maxImageUrlLength) return 'This image link is too long.';
+    var uri = Uri.tryParse(link);
+    if (link.contains(RegExp(r'\s')) || uri == null || !link.startsWith('https://') || uri.host.isEmpty) {
+      return 'Use an image link that starts with https://.';
+    }
+    return null;
+  }
 
   /// Upper case, trimmed, inner whitespace removed: "tshirt blk 01 " ->
   /// "TSHIRTBLK01". SKUs are stored and compared in this form.
@@ -126,6 +141,9 @@ class ProductDraftValidator {
     } else if (!_skuPattern.hasMatch(sku)) {
       errors[fieldSku] = 'Use only letters, digits and - _ . / in the SKU, starting with a letter or digit.';
     }
+
+    var tryOnError = tryOnImageError(draft.tryOnImage);
+    if (tryOnError != null) errors[fieldTryOnImage] = tryOnError;
 
     if (draft.description.length > maxDescriptionLength) {
       errors[fieldDescription] = 'Keep the description under $maxDescriptionLength characters.';

@@ -570,7 +570,7 @@ service cloud.firestore {
       let sku = d.get('sku', '');
       return d.keys().hasOnly(['productId', 'title', 'categoryId', 'subcategoryId', 'gender', 'price',
                                'discountedPrice', 'salesNumber', 'createdDate', 'images', 'sizes', 'colors',
-                               'stock', 'archived', 'description', 'sku', 'updatedAt', 'updatedBy'])
+                               'stock', 'archived', 'description', 'sku', 'tryOnImage', 'updatedAt', 'updatedBy'])
         // Every required field is read below, so a missing one is refused.
         && d.productId == productId
         && d.title is string && d.title.size() >= 1 && d.title.size() <= 200
@@ -592,6 +592,9 @@ service cloud.firestore {
         && (d.get('stock', null) == null || (d.stock is int && d.stock >= 0))
         && d.get('archived', false) is bool
         && d.get('description', '') is string && d.get('description', '').size() <= 5000
+        // Optional try-on image (garment only, transparent PNG): an https
+        // link, '' or absent for none.
+        && urlOrEmpty(d.get('tryOnImage', ''))
         && sku is string && sku.size() <= 64
         && (sku != ''
             ? sku.matches('^[A-Z0-9][A-Z0-9._/-]*$')

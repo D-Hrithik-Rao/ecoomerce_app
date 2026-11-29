@@ -1,4 +1,5 @@
 import 'package:babli_fashion/common/bloc/button/button_state_cubit.dart';
+import 'package:babli_fashion/common/helper/navigator/app_navigator.dart';
 import 'package:babli_fashion/common/widgets/appbar/app_bar.dart';
 import 'package:babli_fashion/core/configs/theme/theme_extensions.dart';
 import 'package:babli_fashion/domain/product/entities/product.dart';
@@ -7,6 +8,7 @@ import 'package:babli_fashion/presentation/product_detail/bloc/product_color_sel
 import 'package:babli_fashion/presentation/product_detail/bloc/product_quantity_cubit.dart';
 import 'package:babli_fashion/presentation/product_detail/bloc/product_size_selection_cubit.dart';
 import 'package:babli_fashion/presentation/product_detail/widgets/add_to_bag.dart';
+import 'package:babli_fashion/presentation/try_on/pages/try_on.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
@@ -53,6 +55,10 @@ class ProductDetailPage extends StatelessWidget {
                 ProductTitle(productEntity: productEntity, ),
                 const SizedBox(height: 8, ),
                 ProductPrice(productEntity: productEntity, ),
+                if (productEntity.hasTryOn) ...[
+                  const SizedBox(height: 16, ),
+                  _tryOnButton(context),
+                ],
                 const SizedBox(height: 24, ),
                 SelectedColor(productEntity: productEntity, ),
                 const SizedBox(height: 20, ),
@@ -64,6 +70,23 @@ class ProductDetailPage extends StatelessWidget {
               ],
             ),
           ),
+      ),
+    );
+  }
+
+  /// Opens the try-on screen; shown only for products with a try-on image.
+  Widget _tryOnButton(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: SizedBox(
+        width: double.infinity,
+        height: 48,
+        child: OutlinedButton.icon(
+          key: const Key('try-on-button'),
+          onPressed: () => AppNavigator.push(context, TryOnPage(product: productEntity)),
+          icon: const Icon(Icons.checkroom_rounded),
+          label: const Text('Try it on'),
+        ),
       ),
     );
   }

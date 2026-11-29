@@ -31,6 +31,11 @@ class ProductEntity {
   /// Subcategory (a category whose parent is [categoryId]); '' for none.
   final String subcategoryId;
 
+  /// Try-on image: an https link to a front photo of only the garment on a
+  /// transparent background (PNG), which the "Try it on" screen places over
+  /// the customer's photo. '' when the product has none (no try-on button).
+  final String tryOnImage;
+
   ProductEntity({
     required this.categoryId,
     required this.colors,
@@ -48,6 +53,8 @@ class ProductEntity {
     this.description = '',
     this.sku = '',
     this.subcategoryId = '',
+    this.tryOnImage = '',
   });
 
+  bool get hasTryOn => tryOnImage.trim().isNotEmpty;
 }

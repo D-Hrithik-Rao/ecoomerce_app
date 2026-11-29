@@ -238,6 +238,25 @@ describe('firestore.rules: the store app\'s client writes (store_writes.json)', 
       }
     });
 
+    it('product try-on image: an https link or none; nothing else', async function () {
+      for (const link of ['', 'https://res.cloudinary.com/demo/image/upload/tryon.png']) {
+        await allowed(replay(as(UID.admin), 'productCreate', {}, (w) => {
+          w[0].data.tryOnImage = link;
+          return w;
+        }));
+      }
+      await allowed(replay(as(UID.admin), 'productCreate', {}, (w) => {
+        delete w[0].data.tryOnImage;
+        return w;
+      }));
+      for (const link of ['http://example.com/tryon.png', 'tryon.png', 5, null, 'https://x/' + 'a'.repeat(2048)]) {
+        await denied(replay(as(UID.admin), 'productCreate', {}, (w) => {
+          w[0].data.tryOnImage = link;
+          return w;
+        }));
+      }
+    });
+
     it('saves the bulk upload column matching (Settings/importMapping), without an audit entry', async function () {
       await allowed(replay(as(UID.admin), 'importMapping'));
       const saved = await read(B('Settings/importMapping'));

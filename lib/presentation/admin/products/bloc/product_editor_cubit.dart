@@ -300,6 +300,68 @@ class ProductEditorCubit extends Cubit<ProductEditorState> {
     );
   }
 
+  // ----------------------------------------------------- Try-on image
+
+  /// Sets the try-on image to [url] (an https link). Returns the message to
+  /// show when the link is refused.
+  String? setTryOnImageUrl(String url) {
+    var current = state;
+    if (current is! ProductEditorReady || current.saving || current.tryOnUploading) return null;
+    var error = validateImageUrl(url);
+    if (error != null) return error;
+    var link = normalizeImageUrl(url);
+    var rule = ProductDraftValidator.tryOnImageError(link);
+    if (rule != null) return rule;
+    _update((draft) => draft.copyWith(tryOnImage: link), field: ProductDraftValidator.fieldTryOnImage);
+    return null;
+  }
+
+  void removeTryOnImage() =>
+    _update((draft) => draft.copyWith(tryOnImage: ''), field: ProductDraftValidator.fieldTryOnImage);
+
+  /// Uploads [image] to this product's folder and makes it the try-on image.
+  /// Returns an error message when the upload failed.
+  Future<String?> uploadTryOnImage(PickedImage image) async {
+    var current = state;
+    if (current is! ProductEditorReady || current.saving || current.tryOnUploading) return null;
+    emit(current.copyWith(tryOnUploading: true));
+    Either<String, String> result;
+    try {
+      result = await sl<UploadProductImageUseCase>().call(
+        params: UploadProductImageParams(
+          productId: current.draft.productId,
+          bytes: image.bytes,
+          fileName: image.fileName,
+        ),
+      );
+    } catch (e) {
+      result = Left('The upload failed: $e');
+    }
+    if (isClosed) return null;
+    var latest = state;
+    if (latest is! ProductEditorReady) return null;
+    return result.fold(
+      (error) {
+        emit(latest.copyWith(tryOnUploading: false));
+        return error;
+      },
+      (url) {
+        var rule = ProductDraftValidator.tryOnImageError(url);
+        if (rule != null) {
+          emit(latest.copyWith(tryOnUploading: false));
+          return rule;
+        }
+        emit(latest.copyWith(
+          tryOnUploading: false,
+          draft: latest.draft.copyWith(tryOnImage: url),
+          inputErrors: {...latest.inputErrors}..remove(ProductDraftValidator.fieldTryOnImage),
+          dirty: true,
+        ));
+        return null;
+      },
+    );
+  }
+
   // --------------------------------------------------------------- Save
 
   /// Validates and saves the draft. Returns null when validation failed (the
@@ -309,7 +371,7 @@ class ProductEditorCubit extends Cubit<ProductEditorState> {
     var ready = state;
     if (ready is! ProductEditorReady) return const Left('The product is not ready yet.');
     if (ready.saving) return const Left('The product is already being saved.');
-    if (ready.uploadsInProgress > 0) {
+    if (ready.uploading) {
       return const Left('Wait for the image uploads to finish, then save.');
     }
     // An "already used" SKU from the last save does not block saving: the
@@ -356,6 +418,7 @@ class ProductEditorCubit extends Cubit<ProductEditorState> {
           ProductColorEntity(title: color.title.trim(), rgb: List.of(color.rgb)),
       ],
       images: [for (var image in draft.images) image.trim()],
+      tryOnImage: draft.tryOnImage.trim(),
     );
   }
 

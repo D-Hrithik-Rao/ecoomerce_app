@@ -25,6 +25,7 @@ import '../widgets/admin_form_theme.dart';
 import '../widgets/editor/product_colors_field.dart';
 import '../widgets/editor/product_images_field.dart';
 import '../widgets/editor/product_sizes_field.dart';
+import '../widgets/editor/product_try_on_field.dart';
 import '../widgets/image_url_dialog.dart';
 
 /// Creates a product ([product] == null, with a fresh id from
@@ -99,6 +100,7 @@ class _ProductFormState extends State<_ProductForm> {
   final GlobalKey _basicsKey = GlobalKey();
   final GlobalKey _pricingKey = GlobalKey();
   final GlobalKey _imagesKey = GlobalKey();
+  final GlobalKey _tryOnKey = GlobalKey();
   final GlobalKey _sizesKey = GlobalKey();
   final GlobalKey _colorsKey = GlobalKey();
   final GlobalKey _inventoryKey = GlobalKey();
@@ -133,11 +135,11 @@ class _ProductFormState extends State<_ProductForm> {
   // ------------------------------------------------------------ Leaving
 
   Future<bool> _confirmDiscard(ProductEditorReady state) async {
-    if (!state.dirty && state.uploadsInProgress == 0) return true;
+    if (!state.dirty && !state.uploading) return true;
     return showConfirmDialog(
       context,
       title: 'Discard changes?',
-      message: state.uploadsInProgress > 0
+      message: state.uploading
         ? 'An image is still uploading. If you leave now, the changes to this product will be lost.'
         : 'Your changes to this product have not been saved.',
       confirmLabel: 'Discard',
@@ -214,6 +216,7 @@ class _ProductFormState extends State<_ProductForm> {
       (ProductDraftValidator.fieldPrice, _pricingKey),
       (ProductDraftValidator.fieldDiscountedPrice, _pricingKey),
       (ProductDraftValidator.fieldImages, _imagesKey),
+      (ProductDraftValidator.fieldTryOnImage, _tryOnKey),
       (ProductDraftValidator.fieldSizes, _sizesKey),
       (ProductDraftValidator.fieldColors, _colorsKey),
       (ProductDraftValidator.fieldStock, _inventoryKey),
@@ -255,6 +258,38 @@ class _ProductFormState extends State<_ProductForm> {
     }
   }
 
+  Future<void> _uploadTryOnImage() async {
+    var picked = await pickAdminImage(keepOriginal: true);
+    if (picked == null || !mounted) return;
+    var image = picked.fold<PickedImage?>(
+      (error) {
+        showAdminMessage(context, error, isError: true);
+        return null;
+      },
+      (image) => image,
+    );
+    if (image == null) return;
+    var error = await _cubit.uploadTryOnImage(image);
+    if (!mounted) return;
+    if (error == null) {
+      showAdminMessage(context, 'Try-on image uploaded. Save the product to keep it.');
+    } else {
+      showAdminMessage(context, withUrlFallbackHint(error, 'You can still add the image by URL.'), isError: true);
+    }
+  }
+
+  Future<void> _addTryOnImageUrl() async {
+    var url = await showImageUrlDialog(
+      context,
+      title: 'Try-on image URL',
+      message: 'A PNG of only the garment on a transparent background. The link must start with https://.',
+      confirmLabel: 'Use image',
+    );
+    if (url == null || !mounted) return;
+    var error = _cubit.setTryOnImageUrl(url);
+    if (error != null) showAdminMessage(context, error, isError: true);
+  }
+
   Future<void> _addImageUrl() async {
     var url = await showImageUrlDialog(context);
     if (url == null || !mounted) return;
@@ -287,7 +322,7 @@ class _ProductFormState extends State<_ProductForm> {
     return BlocBuilder<ProductEditorCubit, ProductEditorState>(
       builder: (context, state) {
         if (state is! ProductEditorReady) return const SizedBox.shrink();
-        var canLeave = !state.dirty && state.uploadsInProgress == 0 && !state.saving;
+        var canLeave = !state.dirty && !state.uploading && !state.saving;
         return PopScope(
           canPop: canLeave,
           onPopInvokedWithResult: (didPop, result) {
@@ -363,6 +398,19 @@ class _ProductFormState extends State<_ProductForm> {
                   onAddUrl: _addImageUrl,
                   onRemove: _cubit.removeImage,
                   onMove: _cubit.moveImage,
+                ),
+              ),
+              const SizedBox(height: 16),
+              AdminSection(
+                key: _tryOnKey,
+                title: 'Try-on image (optional)',
+                child: ProductTryOnField(
+                  url: draft.tryOnImage,
+                  uploading: state.tryOnUploading,
+                  errorText: state.errorFor(ProductDraftValidator.fieldTryOnImage),
+                  onUpload: _uploadTryOnImage,
+                  onAddUrl: _addTryOnImageUrl,
+                  onRemove: _cubit.removeTryOnImage,
                 ),
               ),
               const SizedBox(height: 16),
@@ -842,11 +890,11 @@ class _ProductFormState extends State<_ProductForm> {
 
   Widget _saveBar(ProductEditorReady state) {
     var palette = context.palette;
-    var busy = state.saving || state.uploadsInProgress > 0;
+    var busy = state.saving || state.uploading;
     String label;
     if (state.saving) {
       label = 'Saving…';
-    } else if (state.uploadsInProgress > 0) {
+    } else if (state.uploading) {
       label = 'Waiting for uploads…';
     } else {
       label = widget.isNew ? 'Create product' : 'Save changes';

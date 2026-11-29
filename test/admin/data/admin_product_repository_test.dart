@@ -80,7 +80,7 @@ void main() {
       expect(raw.keys.toSet(), {
         'productId', 'title', 'categoryId', 'gender', 'price', 'discountedPrice', 'salesNumber',
         'createdDate', 'images', 'sizes', 'colors', 'stock', 'archived', 'description', 'sku',
-        'subcategoryId', 'updatedAt', 'updatedBy',
+        'subcategoryId', 'tryOnImage', 'updatedAt', 'updatedBy',
       });
       expect(raw['productId'], 'p-new');
       expect(raw['title'], 'Linen Shirt');

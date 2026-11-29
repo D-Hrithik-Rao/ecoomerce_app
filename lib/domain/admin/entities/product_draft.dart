@@ -43,6 +43,10 @@ class ProductDraft {
   /// SKUs existed, until an admin adds one.
   final String sku;
 
+  /// https link to the try-on image (garment only, transparent PNG); '' for
+  /// none.
+  final String tryOnImage;
+
   const ProductDraft({
     required this.productId,
     required this.isNew,
@@ -61,6 +65,7 @@ class ProductDraft {
     required this.createdDate,
     this.sku = '',
     this.subcategoryId = '',
+    this.tryOnImage = '',
   });
 
   factory ProductDraft.empty(String productId) {
@@ -102,6 +107,7 @@ class ProductDraft {
       createdDate: product.createdDate,
       sku: product.sku,
       subcategoryId: product.subcategoryId,
+      tryOnImage: product.tryOnImage,
     );
   }
 
@@ -120,6 +126,7 @@ class ProductDraft {
     String ? description,
     String ? sku,
     String ? subcategoryId,
+    String ? tryOnImage,
   }) {
     return ProductDraft(
       productId: productId,
@@ -139,6 +146,7 @@ class ProductDraft {
       createdDate: createdDate,
       sku: sku ?? this.sku,
       subcategoryId: subcategoryId ?? this.subcategoryId,
+      tryOnImage: tryOnImage ?? this.tryOnImage,
     );
   }
 }

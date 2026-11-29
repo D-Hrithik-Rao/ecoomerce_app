@@ -234,6 +234,7 @@ void main() {
       required String description,
       required String sku,
       int gender = ProductGender.men,
+      String tryOnImage = '',
     }) => ProductDraft(
       productId: productId,
       isNew: isNew,
@@ -251,6 +252,7 @@ void main() {
       description: description,
       createdDate: isNew ? null : createdDate,
       sku: sku,
+      tryOnImage: tryOnImage,
     );
 
     test('creating a product (with its SKU, for boys: a gender code beyond Men/Women)', () async {
@@ -270,6 +272,7 @@ void main() {
           stock: 10,
           description: 'Breathable linen',
           sku: 'bf-linen-01',
+          tryOnImage: 'https://res.cloudinary.com/demo/image/upload/businesses/babli/Products/newProduct01/tryon.png',
         )));
       });
     });

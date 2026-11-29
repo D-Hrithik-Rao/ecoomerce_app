@@ -776,3 +776,15 @@ This was a presentation-only change. Firebase, data models, cart and checkout ca
 - **Rules:** `validHomeSettings()` (exact keys, title ≤ 60, bool, ≤ 30 non-empty ids, stamped); read allowed for `Settings/home`. Fixture scenario `homeSettings` in `test/fixtures/rules/store_writes.json`, checked by the Dart contract test and replayed in the emulator with tamper cases.
 - **Deploy:** `firestore.rules` must be deployed before admins can save the section (until then saving fails with permission-denied and the store shows the default section).
 - **Tests:** `test/theme/featured_categories_test.dart`, `test/admin/presentation/featured_categories_admin_test.dart`, contract test, rules tests.
+
+## 16. "Try it on" (beta, free, on the phone) (added 2026-11-29)
+
+- **Store, product page:** a **Try it on** button under the price, shown only when the product has a try-on image. It opens the try-on screen:
+  - Intro: the garment, two steps (front-facing photo, then drag and pinch), a privacy note (the photo stays on the phone, is not uploaded or saved by the app; for children a parent or guardian takes the photo), **Take a photo** (phones only) and **Choose from gallery**.
+  - Canvas: the customer's photo with the garment over it. Drag to move, pinch to resize and turn; Smaller, Bigger, Turn and Reset buttons; Change photo. Labelled "Preview only: the real fit may look different."
+  - The photo lives in memory on that screen only: no Firestore, no Storage, no Cloudinary, no API. Costs nothing.
+- **Admin → Products → product editor:** a **Try-on image (optional)** section: Upload PNG (picked without re-encoding, so the transparent background is kept; same upload as product images, 5 MB limit) or Add image URL (https only), preview on a checkerboard, remove. Saved with the product.
+- **Data:** `Products/{id}` gets `tryOnImage`: an https link, or '' / absent for none. The editor writes it on every save; bulk upload creates products with '' and its updates never touch it.
+- **Rules:** `validProduct` allows `tryOnImage` and checks `urlOrEmpty` (https link up to 2048 characters, or ''). **Deploy `firestore.rules`** before admins save a try-on image (until then saving any product from the updated admin app fails with permission-denied, because the editor always writes the key).
+- **Limits (version 1):** a 2D overlay, no folds or real fit; best for tops, kurtas, shirts and dresses with a front-facing standing photo. Automatic placement on the shoulders (on-phone pose detection) is the planned step 2.
+- **Tests:** `test/theme/try_on_test.dart`, `test/admin/presentation/product_editor_try_on_test.dart`, contract fixture (`productCreate` carries a try-on link), rules test "product try-on image".

@@ -20,6 +20,7 @@ class ProductModel {
   final String description;
   final String sku;
   final String subcategoryId;
+  final String tryOnImage;
 
   ProductModel({
     required this.categoryId,
@@ -38,6 +39,7 @@ class ProductModel {
     this.description = '',
     this.sku = '',
     this.subcategoryId = '',
+    this.tryOnImage = '',
   });
 
 
@@ -70,6 +72,8 @@ class ProductModel {
       sku: map['sku'] is String ? map['sku'] as String : '',
       // Older documents have none.
       subcategoryId: map['subcategoryId'] is String ? map['subcategoryId'] as String : '',
+      // Older documents have none.
+      tryOnImage: map['tryOnImage'] is String ? map['tryOnImage'] as String : '',
     );
   }
 
@@ -91,6 +95,7 @@ class ProductModel {
       'description': description,
       'sku': sku,
       'subcategoryId': subcategoryId,
+      'tryOnImage': tryOnImage,
     };
   }
 
@@ -115,6 +120,7 @@ extension ProductXModel on ProductModel {
       description: description,
       sku: sku,
       subcategoryId: subcategoryId,
+      tryOnImage: tryOnImage,
     );
   }
 }
@@ -138,6 +144,7 @@ extension ProductXEntity on ProductEntity {
       description: description,
       sku: sku,
       subcategoryId: subcategoryId,
+      tryOnImage: tryOnImage,
     );
   }
 }

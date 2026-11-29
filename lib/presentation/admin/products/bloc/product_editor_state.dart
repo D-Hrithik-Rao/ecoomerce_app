@@ -25,6 +25,9 @@ class ProductEditorReady extends ProductEditorState {
   /// Inline errors are shown after the first save attempt.
   final bool showErrors;
   final int uploadsInProgress;
+
+  /// The try-on image is being uploaded.
+  final bool tryOnUploading;
   final bool saving;
 
   /// The admin changed something since the editor opened or last saved.
@@ -38,9 +41,13 @@ class ProductEditorReady extends ProductEditorState {
     this.inputErrors = const {},
     this.showErrors = false,
     this.uploadsInProgress = 0,
+    this.tryOnUploading = false,
     this.saving = false,
     this.dirty = false,
   });
+
+  /// A product image or the try-on image is still uploading.
+  bool get uploading => uploadsInProgress > 0 || tryOnUploading;
 
   /// Validator errors plus number parsing errors (which take precedence).
   late final Map<String, String> errors = {
@@ -61,6 +68,7 @@ class ProductEditorReady extends ProductEditorState {
     Map<String, String> ? inputErrors,
     bool ? showErrors,
     int ? uploadsInProgress,
+    bool ? tryOnUploading,
     bool ? saving,
     bool ? dirty,
   }) {
@@ -72,6 +80,7 @@ class ProductEditorReady extends ProductEditorState {
       inputErrors: inputErrors ?? this.inputErrors,
       showErrors: showErrors ?? this.showErrors,
       uploadsInProgress: uploadsInProgress ?? this.uploadsInProgress,
+      tryOnUploading: tryOnUploading ?? this.tryOnUploading,
       saving: saving ?? this.saving,
       dirty: dirty ?? this.dirty,
     );

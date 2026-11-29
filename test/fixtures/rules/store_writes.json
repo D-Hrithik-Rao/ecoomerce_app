@@ -38,7 +38,7 @@
             "categoryId": "men", "colors": [{"title": "Blue", "rgb": [33, 97, 190]}], "createdDate": "<timestamp>",
             "discountedPrice": 699.5, "gender": 1, "images": ["https://picsum.photos/seed/p2a/600/600"], "price": 999.5,
             "sizes": ["S", "M", "L"], "productId": "p2", "salesNumber": 45, "title": "Denim Jacket", "stock": 3,
-            "archived": false, "description": "Blue denim", "sku": "SKU-P2", "subcategoryId": ""
+            "archived": false, "description": "Blue denim", "sku": "SKU-P2", "subcategoryId": "", "tryOnImage": ""
           }
         }
       ]
@@ -102,6 +102,7 @@
             "images": ["https://res.cloudinary.com/demo/image/upload/businesses/babli/Products/newProduct01/front.jpg"],
             "price": 1499.0, "sizes": ["M", "L"], "productId": "newProduct01", "salesNumber": 0, "title": "Linen Shirt",
             "stock": 10, "archived": false, "description": "Breathable linen", "sku": "BF-LINEN-01", "subcategoryId": "",
+            "tryOnImage": "https://res.cloudinary.com/demo/image/upload/businesses/babli/Products/newProduct01/tryon.png",
             "updatedAt": "<serverTimestamp>", "updatedBy": "admin1"
           }
         }
@@ -119,6 +120,7 @@
             "discountedPrice": 649.0, "gender": 1, "images": ["https://picsum.photos/seed/p2a/600/600"], "price": 999.5,
             "sizes": ["S", "M", "L"], "productId": "p2", "salesNumber": 45, "title": "Denim Jacket (washed)", "stock": 5,
             "archived": false, "description": "Blue denim, stone washed", "sku": "SKU-P2-W", "subcategoryId": "",
+            "tryOnImage": "",
             "updatedAt": "<serverTimestamp>", "updatedBy": "admin1"
           }
         }
