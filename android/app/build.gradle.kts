@@ -67,6 +67,8 @@ android {
             // The upload key when android/key.properties exists, otherwise the
             // debug key (so `flutter run --release` works without one).
             signingConfig = if (hasReleaseKey) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
+            // Keep rules R8 needs for libraries that use reflection (see the file).
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
 }
